@@ -3,7 +3,13 @@ import {
   type ButtonActionDetails,
 } from "@ui-sdk/core/button"
 import { isPromise } from "@ui-sdk/core/renderer"
-import { defineComponent, type PropType } from "vue"
+import {
+  defineComponent,
+  ErrorCodes,
+  getCurrentInstance,
+  handleError,
+  type PropType,
+} from "vue"
 import { withElement } from "./create-parts"
 import {
   optionalBoolean,
@@ -37,6 +43,27 @@ const Button = withElement(
     },
     slots: Object as PartSlots<typeof buttonPrimitive, "root">,
     setup(props) {
+      const instance = getCurrentInstance()
+      // The part keeps a failure in `state.error`. Vue's own listeners also
+      // report it to `onErrorCaptured` and `app.config.errorHandler`.
+      const report = (error: unknown) =>
+        handleError(error, instance, ErrorCodes.COMPONENT_EVENT_HANDLER, false)
+      const run = (
+        fn: Click,
+        event: MouseEvent,
+        details: ButtonActionDetails
+      ) => {
+        try {
+          const result = fn(event, details)
+          if (isPromise(result)) {
+            result.then(undefined, report)
+          }
+          return result
+        } catch (error) {
+          report(error)
+          throw error
+        }
+      }
       const button = usePrimitive(buttonPrimitive, () => ({
         disabled: props.disabled,
         focusableWhenDisabled: props.focusableWhenDisabled,
@@ -46,7 +73,7 @@ const Button = withElement(
         action(event, details) {
           const handlers = [props.onClick ?? []].flat()
           const own = handlers.filter((fn) => !partListeners.has(fn))
-          const results = own.map((fn) => fn(event as MouseEvent, details))
+          const results = own.map((fn) => run(fn, event as MouseEvent, details))
           for (const fn of handlers) {
             if (partListeners.has(fn)) {
               fn(event as MouseEvent, details)

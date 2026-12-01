@@ -111,3 +111,36 @@ test("a dialog a handler opens beside a wait doesn't keep the button pending", a
   expect(dialog.isOpen()).toBe(true)
   expect(button.hasAttribute("data-pending")).toBe(false)
 })
+
+test.each([
+  [
+    "throws",
+    () => {
+      throw new Error("Offline")
+    },
+  ],
+  ["rejects", () => Promise.reject(new Error("Offline"))],
+])(
+  "a handler that %s reaches the app's error handler and the button's error",
+  async (_, onClick) => {
+    const errors: unknown[] = []
+    const root = document.body.appendChild(document.createElement("div"))
+    app = createApp(() =>
+      h(
+        Button,
+        { onClick },
+        {
+          default: ({ state }: { state: { error: unknown } }) =>
+            state.error ? "Retry" : "Save",
+        }
+      )
+    )
+    app.config.errorHandler = (error) => errors.push(error)
+    app.mount(root)
+    const button = root.querySelector("button")!
+    button.click()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(errors).toEqual([new Error("Offline")])
+    expect(button.textContent).toBe("Retry")
+  }
+)
