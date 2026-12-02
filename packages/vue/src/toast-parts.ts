@@ -21,6 +21,7 @@ import {
   type SlotsType,
   type VNode,
 } from "vue"
+import { useReported } from "./action-errors"
 import { slotContent } from "./children"
 import { withElement } from "./create-parts"
 import { containerProp, renderPopup } from "./popup"
@@ -285,10 +286,11 @@ const ToastAction = withElement(
     setup(props, { slots, attrs }) {
       const { region, toast } = useToast("ToastAction")
       const id = useId()
+      const reported = useReported(true)
       const part = () => ({
         id,
         toast: toast().id,
-        onAction: props.onAction,
+        onAction: reported(props.onAction ?? toast().action?.onAction),
         dismiss: props.dismiss,
       })
       // A link when the action has an `href`.
@@ -327,10 +329,11 @@ const ToastClose = withElement(
     setup(props, { attrs }) {
       const { region, toast } = useToast("ToastClose")
       const id = useId()
+      const reported = useReported(true)
       const part = () => ({
         id,
         toast: toast().id,
-        action: props.action ?? props.onAction,
+        action: reported(props.action ?? props.onAction),
       })
       return usePart(
         region,

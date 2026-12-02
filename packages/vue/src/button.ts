@@ -3,13 +3,8 @@ import {
   type ButtonActionDetails,
 } from "@ui-sdk/core/button"
 import { isPromise } from "@ui-sdk/core/renderer"
-import {
-  defineComponent,
-  ErrorCodes,
-  getCurrentInstance,
-  handleError,
-  type PropType,
-} from "vue"
+import { defineComponent, type PropType } from "vue"
+import { useReported } from "./action-errors"
 import { withElement } from "./create-parts"
 import {
   optionalBoolean,
@@ -43,27 +38,7 @@ const Button = withElement(
     },
     slots: Object as PartSlots<typeof buttonPrimitive, "root">,
     setup(props) {
-      const instance = getCurrentInstance()
-      // The part keeps a failure in `state.error`. Vue's own listeners also
-      // report it to `onErrorCaptured` and `app.config.errorHandler`.
-      const report = (error: unknown) =>
-        handleError(error, instance, ErrorCodes.COMPONENT_EVENT_HANDLER, false)
-      const run = (
-        fn: Click,
-        event: MouseEvent,
-        details: ButtonActionDetails
-      ) => {
-        try {
-          const result = fn(event, details)
-          if (isPromise(result)) {
-            result.then(undefined, report)
-          }
-          return result
-        } catch (error) {
-          report(error)
-          throw error
-        }
-      }
+      const reported = useReported(true)
       const button = usePrimitive(buttonPrimitive, () => ({
         disabled: props.disabled,
         focusableWhenDisabled: props.focusableWhenDisabled,
@@ -72,12 +47,21 @@ const Button = withElement(
         debug: props.debug,
         action(event, details) {
           const handlers = [props.onClick ?? []].flat()
-          const own = handlers.filter((fn) => !partListeners.has(fn))
-          const results = own.map((fn) => run(fn, event as MouseEvent, details))
-          for (const fn of handlers) {
-            if (partListeners.has(fn)) {
-              fn(event as MouseEvent, details)
+          const thrown: unknown[] = []
+          // Like Vue's listeners, one that throws doesn't stop the next.
+          const run = (fn: Click) => {
+            try {
+              return reported(fn)(event as MouseEvent, details)
+            } catch (error) {
+              thrown.push(error)
             }
+          }
+          const results = handlers
+            .filter((fn) => !partListeners.has(fn))
+            .map(run)
+          handlers.filter((fn) => partListeners.has(fn)).forEach(run)
+          if (thrown.length) {
+            throw thrown[0]
           }
           // A popup's `open()` isn't a wait, so it keeps the button idle.
           const waits = results.filter(isPromise)
