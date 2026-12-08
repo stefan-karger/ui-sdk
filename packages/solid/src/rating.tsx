@@ -98,13 +98,16 @@ function RatingItem(props: PartProps<"span", RatingItemState>) {
       {(score) => <RatingRadio value={String(score)} />}
     </For>
   )
-  const content = (state: RatingItemState) =>
-    [
-      typeof props.children === "function" && props.children.length > 0
-        ? props.children(state)
-        : props.children,
+  const content = (state: RatingItemState) => {
+    // Each read of `props.children` makes the children again, so it's read once.
+    const children = props.children
+    return [
+      typeof children === "function" && children.length > 0
+        ? children(state)
+        : children,
       radios,
     ] as JSX.Element
+  }
   return usePart(
     rating,
     "item",
