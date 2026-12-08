@@ -13,7 +13,8 @@ text. Its text is its content, so it takes no children.
     type TextareaSubmitDetails,
   } from "@ui-sdk/core/input"
   import type { Attachment } from "svelte/attachments"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import {
     controlProps,
@@ -56,7 +57,7 @@ text. Its text is its content, so it takes no children.
     } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const textarea = usePrimitive(textareaPrimitive, () => ({
     id,
     get value() {
@@ -72,9 +73,10 @@ text. Its text is its content, so it takes no children.
       next: string,
       details: ChangeDetails<InputValueChangeReason>
     ) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -87,7 +89,8 @@ text. Its text is its content, so it takes no children.
   )
   const control = field?.control(
     () => rest.id as string | undefined,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
   const element = () => elementProps(states(), field, rest)
   const bound = wrapPart(root, control)

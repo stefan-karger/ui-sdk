@@ -19,7 +19,8 @@ A text field that suggests as you type. The text is the value. Renders no elemen
     type SearchFilter,
   } from "@ui-sdk/core/autocomplete"
   import { setContext, type Snippet } from "svelte"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import { provideInstance } from "../instance"
   import { useOwnPart } from "../own-part.svelte"
   import { useControllerEntry, type PopupContainer } from "../popup.svelte"
@@ -136,7 +137,7 @@ A text field that suggests as you type. The text is the value. Renders no elemen
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   setContext(ContainerKey, () => container)
   const autocomplete = usePrimitive(autocompletePrimitive, () => ({
     id,
@@ -169,15 +170,17 @@ A text field that suggests as you type. The text is the value. Renders no elemen
     dismissible,
     debug,
     onValueChange: (next: string, details: ValueDetails) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
     onOpenChange: (next: boolean, details: OpenDetails) => {
+      const before = open
       onOpenChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(open, before)) {
         open = next
       }
     },

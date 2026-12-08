@@ -12,7 +12,8 @@ A control that turns a setting on or off, with the hidden native input that take
     type SwitchState,
   } from "@ui-sdk/core/switch"
   import { setContext } from "svelte"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import type { ToggleProps } from "../toggle-props"
   import { readOnlyOf } from "../text-control"
@@ -52,7 +53,7 @@ A control that turns a setting on or off, with the hidden native input that take
     } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const control = usePrimitive(switchPrimitive, () => ({
     id,
     get checked() {
@@ -68,9 +69,10 @@ A control that turns a setting on or off, with the hidden native input that take
     controller,
     debug,
     onCheckedChange: (next: boolean, details: Details) => {
-      // The callback runs first, so canceling there also keeps a bound `checked` as it was.
+      // The callback runs first, so a cancel there keeps `checked`, and a value the parent sets there wins.
+      const before = checked
       onCheckedChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(checked, before)) {
         checked = next
       }
     },
@@ -80,7 +82,8 @@ A control that turns a setting on or off, with the hidden native input that take
   const input = useHandlePart(control, "input")
   const inField = field?.control(
     () => rest.id,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

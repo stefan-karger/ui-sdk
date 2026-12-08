@@ -20,7 +20,7 @@ import {
   DialogTrigger,
 } from "@ui-sdk/solid/dialog"
 import { isServer, render } from "@solidjs/web"
-import { createSignal, Show } from "solid-js"
+import { type ComponentProps, createSignal, omit, Show } from "solid-js"
 import {
   alertDialogFixture,
   alertDialogOptions,
@@ -28,11 +28,16 @@ import {
   dialogFixture,
   dialogOptions,
   dialogParts,
+  nestedDialogOptions,
 } from "tests/fixtures/dialog.ts"
 import { exposeDialogFixture, recordOpenChange } from "./shared"
 
 const controller = createDialogController()
 const confirm = createConfirm()
+
+function MergedTrigger(props: ComponentProps<typeof DialogTrigger>) {
+  return <DialogTrigger {...omit(props, "class")} class="wrapped" />
+}
 
 function Fixture() {
   // Read here, not at module level, so the server reads each request's URL,
@@ -41,6 +46,9 @@ function Fixture() {
     exposeDialogFixture(controller, confirm)
   }
   const parts = dialogParts()
+  const Trigger = new URLSearchParams(location.search).has("merged")
+    ? MergedTrigger
+    : DialogTrigger
   const [action, setAction] = createSignal("")
   const [triggerShown, setTriggerShown] = createSignal(true)
   return (
@@ -57,7 +65,7 @@ function Fixture() {
         }}
       >
         <Show when={triggerShown()}>
-          <DialogTrigger>{dialogFixture.trigger}</DialogTrigger>
+          <Trigger>{dialogFixture.trigger}</Trigger>
         </Show>
         <Show when={parts.backdrop}>
           <DialogBackdrop class="dialog-backdrop" />
@@ -97,11 +105,14 @@ function Fixture() {
           <Show when={parts.nested}>
             <Dialog
               defaultOpen={parts.nestedOpen}
+              {...nestedDialogOptions()}
               onOpenChange={(open, details) =>
                 recordOpenChange("nested", open, details)
               }
             >
-              <DialogTrigger>{dialogFixture.nested.trigger}</DialogTrigger>
+              <Show when={parts.nestedTrigger}>
+                <DialogTrigger>{dialogFixture.nested.trigger}</DialogTrigger>
+              </Show>
               <Show when={parts.backdrop}>
                 <DialogBackdrop class="dialog-backdrop" />
               </Show>

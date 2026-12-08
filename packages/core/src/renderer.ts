@@ -11,12 +11,21 @@ export { warn } from "#dev"
 export type { AutocompleteItemMeta } from "./components/autocomplete/autocomplete-api"
 export { pageItems } from "./components/command/command-data"
 export {
+  comboboxArrow,
   comboboxChips,
+  comboboxClear,
   comboboxCreate,
+  comboboxEmpty,
   comboboxItemIcons,
+  comboboxItemIndicator,
+  comboboxItemText,
   comboboxSelectAll,
+  comboboxStatus,
+  comboboxTrigger,
+  comboboxValue,
 } from "./components/combobox/combobox-parts"
 export {
+  menuArrow,
   menuCheckable,
   menuContextTrigger,
   menuItemIcons,
@@ -25,9 +34,22 @@ export type { NavigationMenuInternalOptions } from "./components/navigation-menu
 export type { GaugeOptions } from "./foundation/gauge/gauge"
 export type { ToastRegionInternalOptions } from "./components/toast/toast-api"
 export {
+  selectArrow,
+  selectClear,
+  selectEmpty,
   selectItemIcons,
+  selectItemIndicator,
+  selectItemText,
+  selectSearch,
   selectSelectAll,
+  selectStatus,
 } from "./components/select/select-parts"
+export { tabsIndicator, tabsItemIcons } from "./components/tabs/tabs-parts"
+export {
+  tooltipArrow,
+  tooltipShortcut,
+} from "./components/tooltip/tooltip-parts"
+export { toastProgress } from "./components/toast/toast-parts"
 export { toasterInternals, type Toaster } from "./components/toast/toaster"
 export {
   checkFieldOutside,
@@ -72,6 +94,7 @@ export {
   markAuthored,
   releaseAttrs,
 } from "./foundation/kernel/live"
+export { applyRenderAttrs } from "./foundation/kernel/render-attrs"
 export { inDocumentOrder } from "./foundation/kernel/order"
 export {
   attrs,
@@ -125,6 +148,8 @@ export {
   initialApple,
   isApple,
   portalTarget,
+  renderedAt,
 } from "./foundation/platform/platform"
+export { isButtonType, takesButtonType } from "./foundation/kernel/button-type"
 export { writeStyle } from "./foundation/platform/style"
 export { parseRange } from "./foundation/number/parse"

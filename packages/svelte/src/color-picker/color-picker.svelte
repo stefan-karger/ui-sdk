@@ -14,7 +14,8 @@ The root: a group around the picker's parts, and the hidden input the form submi
     type ColorPickerValueChangeDetails,
     type ColorPickerValueCommitDetails,
   } from "@ui-sdk/core/color-picker"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import { provideInstance } from "../instance"
   import Part from "../part.svelte"
   import {
@@ -78,7 +79,7 @@ The root: a group around the picker's parts, and the hidden input the form submi
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const picker = usePrimitive(colorPicker, () => ({
     id,
     get value() {
@@ -96,9 +97,10 @@ The root: a group around the picker's parts, and the hidden input the form submi
     controller,
     debug,
     onValueChange: (next: string, details: ColorPickerValueChangeDetails) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -110,7 +112,8 @@ The root: a group around the picker's parts, and the hidden input the form submi
   const input = useHandlePart(picker, "hidden-input")
   const fieldControl = field?.control(
     () => rest.id,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

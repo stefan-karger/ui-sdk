@@ -13,7 +13,8 @@ The root: a group around the thumbs, and the hidden input the form submits.
     type SliderValueCommitDetails,
   } from "@ui-sdk/core/slider"
   import { setContext, untrack } from "svelte"
-  import { useFieldControl, useFieldControlId } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField, useFieldControlId } from "../field/context"
   import Part from "../part.svelte"
   import {
     useHandlePart,
@@ -34,6 +35,7 @@ The root: a group around the thumbs, and the hidden input the form submits.
     largeStep,
     minStepsBetweenThumbs,
     orientation,
+    thumbAlignment,
     disabled,
     readOnly,
     required,
@@ -63,6 +65,8 @@ The root: a group around the thumbs, and the hidden input the form submits.
     minStepsBetweenThumbs?: number
     /** The slider's axis. Vertical sliders grow upward. */
     orientation?: "horizontal" | "vertical"
+    /** Where a thumb sits on its value: centered on it, or kept inside the track at both ends with `edge`. */
+    thumbAlignment?: "center" | "edge"
     /** Disables it like a native control: thumbs can't be focused or moved, and nothing is submitted. */
     disabled?: boolean
     /** Keeps it focusable and submitted, but stops drags, keys and screen reader adjustments from changing it. */
@@ -92,7 +96,7 @@ The root: a group around the thumbs, and the hidden input the form submits.
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const controlId = useFieldControlId()
   const slider = usePrimitive(sliderPrimitive, () => ({
     id,
@@ -106,6 +110,7 @@ The root: a group around the thumbs, and the hidden input the form submits.
     largeStep,
     minStepsBetweenThumbs,
     orientation,
+    thumbAlignment,
     disabled: disabled || field?.disabled(),
     readOnly,
     required,
@@ -117,9 +122,10 @@ The root: a group around the thumbs, and the hidden input the form submits.
     debug,
     thumbInputId: controlId,
     onValueChange: (next: Value, details: SliderValueChangeDetails) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -140,7 +146,8 @@ The root: a group around the thumbs, and the hidden input the form submits.
   const control = isRange
     ? field?.control(
         () => rest.id ?? root.attrs.id,
-        () => rest["aria-describedby"]
+        () => rest["aria-describedby"],
+        () => rest["aria-label"]
       )
     : undefined
 </script>

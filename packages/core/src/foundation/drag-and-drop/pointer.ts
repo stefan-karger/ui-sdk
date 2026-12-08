@@ -25,8 +25,10 @@ type BindDragOptions = {
   /** At most once per frame, with the latest position and the movement since the last call. */
   onMove: (sample: PointerSample) => void
   /**
-   * The pointer lifted, or the browser took it over, like for a scroll. A move
-   * still pending runs first, so the last position is never lost.
+   * The pointer lifted, or the browser took it over, like for a scroll, or the
+   * window lost focus, which ends it as canceled with a `pointercancel` at the
+   * last position. A move still pending runs first, so the last position is
+   * never lost.
    */
   onEnd: (event: PointerEvent, canceled: boolean) => void
   /**
@@ -59,10 +61,12 @@ type BindDragOptions = {
  * capture, and listens on the document too, so the gesture keeps going
  * outside the element, outside the window, and when the element moves in the
  * document. With a `threshold`, the capture waits until the pointer passes
- * it. Moves arrive at most once per frame. A release after the pointer
- * moved past `dragThreshold` swallows the click it sends, so a drag never
- * presses what it ends on, like a link. Returns a cleanup that ends it
- * without calling `onEnd`; call it when the component is destroyed.
+ * it. The window losing focus ends it as canceled, since the release can
+ * then happen where the page never hears it. Moves arrive at most once per
+ * frame. A release after the pointer moved past `dragThreshold` swallows the
+ * click it sends, so a drag never presses what it ends on, like a link.
+ * Returns a cleanup that ends it without calling `onEnd`; call it when the
+ * component is destroyed.
  *
  * ```ts
  * on: {
@@ -197,6 +201,8 @@ function bindDrag(
     end(pending.event, true)
   }
 
+  const onBlur = () => end(lostPointer(view, pending.event), true)
+
   const listeners: [string, (event: PointerEvent) => void][] = [
     ["pointermove", onMove],
     ["pointerup", onUp],
@@ -210,6 +216,7 @@ function bindDrag(
   if (started && options.cancelOnEscape) {
     el.ownerDocument.addEventListener("keydown", onEscape, true)
   }
+  view.addEventListener("blur", onBlur)
 
   function stop() {
     if (frame) {
@@ -220,6 +227,7 @@ function bindDrag(
       el.ownerDocument.removeEventListener(type, listener as EventListener)
     }
     el.ownerDocument.removeEventListener("keydown", onEscape, true)
+    view.removeEventListener("blur", onBlur)
     if (el.hasPointerCapture?.(pointerId)) {
       el.releasePointerCapture(pointerId)
     }
@@ -235,6 +243,18 @@ function bindDrag(
   }
 
   return stop
+}
+
+// A release the page never heard, like after the window lost focus, reported
+// as the browser taking the pointer where it last was.
+function lostPointer(view: Window & typeof globalThis, last: PointerEvent) {
+  return new view.PointerEvent("pointercancel", {
+    pointerId: last.pointerId,
+    pointerType: last.pointerType,
+    isPrimary: last.isPrimary,
+    clientX: last.clientX,
+    clientY: last.clientY,
+  })
 }
 
 // The presses a drag follows, so a gesture around one, like a sheet's swipe, leaves it alone.
@@ -403,14 +423,14 @@ function requestLock(el: HTMLElement) {
   } catch {}
 }
 
-// Swallows the click a drag's release sends, so the drag doesn't press what
-// it ends on, like a link. Call it in the release's task, or on the press with
-// `untilRelease`. It stops after the release's task, or at the next press, so
-// a later click goes through.
+// Swallows the click a drag's release sends, unless it lands on `spared`.
+// Call it in the release's task, or on the press with `untilRelease`. It
+// stops after that task, or at the next press, so a later click goes through.
 function swallowNextClick(
   doc: Document,
   untilRelease = false,
-  pointerId?: number
+  pointerId?: number,
+  spared: Element[] = []
 ) {
   const view = doc.defaultView ?? window
   // With `pointerId`, another pointer's press, release or click, like a second finger's, leaves it armed.
@@ -422,12 +442,16 @@ function swallowNextClick(
     if (!ours(event)) {
       return
     }
-    event.preventDefault()
-    event.stopPropagation()
+    if (!spared.some((el) => el.contains(event.target as Node))) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
     doc.removeEventListener("click", swallow, true)
+    doc.removeEventListener("auxclick", swallow, true)
   }
   const forget = () => {
     doc.removeEventListener("click", swallow, true)
+    doc.removeEventListener("auxclick", swallow, true)
     doc.removeEventListener("pointerdown", press, true)
     doc.removeEventListener("pointerup", release, true)
     doc.removeEventListener("pointercancel", release, true)
@@ -435,6 +459,7 @@ function swallowNextClick(
   const press = (event: Event) => ours(event) && forget()
   const release = (event: Event) => ours(event) && view.setTimeout(forget)
   doc.addEventListener("click", swallow, true)
+  doc.addEventListener("auxclick", swallow, true)
   doc.addEventListener("pointerdown", press, true)
   if (!untilRelease) {
     return view.setTimeout(forget)
@@ -471,6 +496,7 @@ export {
   dragThreshold,
   isDrag,
   isDragPress,
+  lostPointer,
   type PointerSample,
   repeatWhileHeld,
   swallowNextClick,

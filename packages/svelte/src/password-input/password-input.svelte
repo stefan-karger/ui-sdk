@@ -13,7 +13,8 @@ Holds the field and its toggle. Presses on its own text and icons focus the fiel
     type PasswordInputVisibleChangeReason,
   } from "@ui-sdk/core/password-input"
   import { setContext } from "svelte"
-  import { useFieldControl, useFieldControlId } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField, useFieldControlId } from "../field/context"
   import Part from "../part.svelte"
   import { readOnlyOf } from "../text-control"
   import {
@@ -48,7 +49,7 @@ Holds the field and its toggle. Presses on its own text and icons focus the fiel
     } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const controlId = useFieldControlId()
   const passwordInput = usePrimitive(passwordInputPrimitive, () => ({
     id,
@@ -74,8 +75,9 @@ Holds the field and its toggle. Presses on its own text and icons focus the fiel
       next: string,
       details: ChangeDetails<InputValueChangeReason>
     ) => {
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -83,8 +85,9 @@ Holds the field and its toggle. Presses on its own text and icons focus the fiel
       next: boolean,
       details: ChangeDetails<PasswordInputVisibleChangeReason>
     ) => {
+      const before = visible
       onVisibleChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(visible, before)) {
         visible = next
       }
     },

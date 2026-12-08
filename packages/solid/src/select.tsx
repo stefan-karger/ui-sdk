@@ -1,16 +1,23 @@
 import {
   select as selectPrimitive,
   type ListData,
+  type SelectArrowState,
+  type SelectClearProps,
+  type SelectClearState,
   type SelectContentProps,
   type SelectContentState,
   type SelectEmptyState,
+  type SelectInputState,
   type SelectItemIconProps,
   type SelectItemIconState,
+  type SelectItemIndicatorProps,
+  type SelectItemIndicatorState,
   type SelectItemProps,
   type SelectItemState,
   type SelectItemTextState,
   type SelectOptions,
   type SelectSelectAllState,
+  type SelectStatusState,
   type SelectTriggerProps,
   type SelectTriggerState,
   type SelectValueProps,
@@ -18,22 +25,26 @@ import {
 } from "@ui-sdk/core/select"
 import {
   selectAllKey,
+  selectArrow,
+  selectClear,
+  selectEmpty,
   selectItemIcons,
+  selectItemIndicator,
+  selectItemText,
+  selectSearch,
   selectSelectAll,
+  selectStatus,
 } from "@ui-sdk/core/renderer"
 import type { JSX } from "@solidjs/web"
 import {
   createContext,
   createEffect,
   createUniqueId,
-  isStatic,
   merge,
   omit,
   onCleanup,
   Show,
-  untrack,
   useContext,
-  type ComponentProps,
 } from "solid-js"
 import { joinField, useFieldControl } from "./field-context"
 import { formInputs } from "./form-inputs"
@@ -41,7 +52,7 @@ import { ListItems, type ListParts } from "./list-items"
 import { markSegments, textToMark } from "./list-text"
 import {
   noContainer,
-  providesContainer,
+  rootContainer,
   renderPopup,
   resolvePopupContainer,
   sheetViewport,
@@ -57,6 +68,7 @@ import {
   providePrimitive,
   renderStatic,
   rootScope,
+  sharesProps,
   useAround,
   usePart,
   usePrimitive,
@@ -64,19 +76,14 @@ import {
   type PrimitiveHandle,
 } from "./use-primitive"
 
+sharesProps(selectPrimitive, "item")
 const parts = createParts(selectPrimitive, {
-  label: "div",
-  list: "div",
-  input: "input",
   item: "div",
-  "item-indicator": "span",
   group: "div",
   "group-label": "div",
   separator: "div",
-  empty: "div",
-  status: "div",
-  clear: "button",
-  arrow: "div",
+  "scroll-up-arrow": "div",
+  "scroll-down-arrow": "div",
 })
 
 type SelectContextValue = PrimitiveHandle<typeof selectPrimitive>
@@ -137,45 +144,23 @@ const Select = /* @__PURE__ */ rootScope(function Select<
         })
       : () => options as SelectOptions<any, any>
   )
-  if (mayHaveProp(props, "controller")) {
-    useControllerEntry(() => props.controller, select)
-  }
+  useControllerEntry(() => props.controller, select)
   placeholders.set(select, () => props.placeholder)
   // Solid can't read the items among the children before they render, the
   // way React and Vue find the value's label there. Once mounted, a select
   // that still lacks a label mounts its list hidden, so the items say theirs.
-  if (
-    untrack(() => !isStatic(props, "itemToLabel") || props.itemToLabel == null)
-  ) {
-    createEffect(
-      () => !props.itemToLabel,
-      (prepare) => {
-        const { internal } = select.api
-        if (prepare && internal.selection.needsItems(internal.hasValueIcon())) {
-          internal.prepare()
-        }
+  createEffect(
+    () => !props.itemToLabel,
+    (prepare) => {
+      const { internal } = select.api
+      if (prepare && internal.selection.needsItems(internal.hasValueIcon())) {
+        internal.prepare()
       }
-    )
-  }
-  const hasData = mayHaveProp(props, "items")
-  const hasContainer = providesContainer(props, ContainerContext)
-  const outerContent = useContext(OwnContentContext)
+    }
+  )
+  const container = rootContainer(props, ContainerContext)
   const body = () =>
     providePrimitive(select, () => {
-      if (!hasData) {
-        return (
-          <>
-            {outerContent ? (
-              <OwnContentContext value={null}>
-                {props.children}
-              </OwnContentContext>
-            ) : (
-              props.children
-            )}
-            {formInputs(select, props)}
-          </>
-        )
-      }
       const [own, hasContent] = ownChildren((register) => (
         <OwnContentContext value={register}>{props.children}</OwnContentContext>
       ))
@@ -191,13 +176,7 @@ const Select = /* @__PURE__ */ rootScope(function Select<
     })
   return (
     <SelectContext value={select}>
-      {hasContainer ? (
-        <ContainerContext value={() => props.container}>
-          {body()}
-        </ContainerContext>
-      ) : (
-        body()
-      )}
+      <ContainerContext value={container}>{body()}</ContainerContext>
     </SelectContext>
   )
 })
@@ -206,7 +185,9 @@ const Select = /* @__PURE__ */ rootScope(function Select<
  * A visible label for the select. Pressing it focuses the trigger, like a native select's label.
  * @stable
  */
-const SelectLabel = parts.Label
+function SelectLabel(props: PartProps<"div">) {
+  return usePart(useSelect(), "label", undefined, props, "div")
+}
 
 type TriggerPartProps = Omit<
   PartProps<"button", SelectTriggerState>,
@@ -401,26 +382,37 @@ function SelectContent(
  * The listbox, when the content holds more than items, like a `SelectInput`. Without children, it renders the select's `items` that match.
  * @stable
  */
-function SelectList(props: ComponentProps<typeof parts.List>) {
-  return (
-    <parts.List {...props}>
-      {props.children ??
-        ((state: SelectContentState) => <SelectItems items={state.items} />)}
-    </parts.List>
-  )
+function SelectList(props: PartProps<"div", SelectContentState>) {
+  const select = useSelect()
+  select.instance.use(selectSearch)
+  const rest = merge(props, {
+    get children() {
+      return (
+        props.children ??
+        ((state: SelectContentState) => <SelectItems items={state.items} />)
+      )
+    },
+  })
+  return usePart(select, "list", undefined, rest, "div")
 }
 
 /**
  * A search field inside `SelectContent` that filters the list while focus stays in it. Put the items in a `SelectList`. Name it with `aria-label`.
  * @stable
  */
-const SelectInput = parts.Input
+function SelectInput(props: PartProps<"input", SelectInputState>) {
+  const select = useSelect()
+  select.instance.use(selectSearch)
+  return usePart(select, "input", undefined, props, "input")
+}
 
 /**
  * Shown while no item matches the search. Its message is announced when it appears.
  * @stable
  */
-function SelectEmpty(props: ComponentProps<typeof parts.Empty>) {
+function SelectEmpty(props: PartProps<"div", SelectEmptyState>) {
+  const select = useSelect()
+  select.instance.use(selectEmpty)
   const rest = merge(props, {
     get children() {
       const children = props.children
@@ -429,14 +421,18 @@ function SelectEmpty(props: ComponentProps<typeof parts.Empty>) {
         : (state: SelectEmptyState) => (state.empty ? children : null)
     },
   })
-  return <parts.Empty {...rest} />
+  return usePart(select, "empty", undefined, rest, "div")
 }
 
 /**
  * A polite live region for loading and result counts. Its content is yours, usually a function of its state.
  * @stable
  */
-const SelectStatus = parts.Status
+function SelectStatus(props: PartProps<"div", SelectStatusState>) {
+  const select = useSelect()
+  select.instance.use(selectStatus)
+  return usePart(select, "status", undefined, props, "div")
+}
 
 /**
  * An option. Pressing it selects it, or toggles it with `multiple`.
@@ -451,6 +447,8 @@ const SelectItem = parts.Item as <T = string>(
  * @stable
  */
 function SelectItemText(props: PartProps<"span", SelectItemTextState>) {
+  const select = useSelect()
+  select.instance.use(selectItemText)
   const item = useAround(selectPrimitive, "item")
   if (!item) {
     throw new Error("<SelectItemText> must be used inside <SelectItem>.")
@@ -468,7 +466,7 @@ function SelectItemText(props: PartProps<"span", SelectItemTextState>) {
         : (state: SelectItemTextState) => markSegments(state.segments)
     },
   })
-  return usePart(useSelect(), "item-text", part, rest, "span")
+  return usePart(select, "item-text", part, rest, "span")
 }
 
 /**
@@ -494,7 +492,28 @@ function SelectSelectAll(props: PartProps<"div", SelectSelectAllState>) {
  * The check inside a selected item. Rendered while it's selected, or always with `keepMounted`.
  * @stable
  */
-const SelectItemIndicator = parts.ItemIndicator
+function SelectItemIndicator(
+  props: PartProps<"span", SelectItemIndicatorState> & SelectItemIndicatorProps
+) {
+  const select = useSelect()
+  select.instance.use(selectItemIndicator)
+  const item = useAround(selectPrimitive, "item")
+  if (!item) {
+    throw new Error("<SelectItemIndicator> must be used inside <SelectItem>.")
+  }
+  const id = createUniqueId()
+  return usePart(
+    select,
+    "item-indicator",
+    () => ({
+      id,
+      item: item().value as string | undefined,
+      keepMounted: props.keepMounted,
+    }),
+    omit(props, "keepMounted"),
+    "span"
+  )
+}
 
 /**
  * An icon inside an item. `SelectValueIcon` shows the selected item's in the trigger. Screen
@@ -553,13 +572,41 @@ const SelectSeparator = parts.Separator
  * A button that selects nothing. Shown while something is selected, or always with `keepMounted`.
  * @stable
  */
-const SelectClear = parts.Clear
+function SelectClear(
+  props: PartProps<"button", SelectClearState> & SelectClearProps
+) {
+  const select = useSelect()
+  select.instance.use(selectClear)
+  return usePart(
+    select,
+    "clear",
+    () => ({ keepMounted: props.keepMounted }),
+    omit(props, "keepMounted"),
+    "button"
+  )
+}
 
 /**
  * An arrow on the popup's edge that points at the trigger.
  * @stable
  */
-const SelectArrow = parts.Arrow
+function SelectArrow(props: PartProps<"div", SelectArrowState>) {
+  const select = useSelect()
+  select.instance.use(selectArrow)
+  return usePart(select, "arrow", undefined, props, "div")
+}
+
+/**
+ * Scrolls the list up while the pointer rests on it. Hidden while the list is at its top.
+ * @stable
+ */
+const SelectScrollUpArrow = parts.ScrollUpArrow
+
+/**
+ * Scrolls the list down while the pointer rests on it. Hidden while the list is at its bottom.
+ * @stable
+ */
+const SelectScrollDownArrow = parts.ScrollDownArrow
 
 /**
  * Renders data items. Used by data selects, and available for custom layouts.
@@ -610,6 +657,7 @@ export type {
   SelectPrimitive,
   SelectQueryChangeReason,
   SelectSelectAllState,
+  SelectSharedOptions,
   SelectStatusState,
   SelectTriggerProps,
   SelectTriggerState,
@@ -636,6 +684,8 @@ export {
   SelectLabel,
   SelectList,
   type SelectProps,
+  SelectScrollDownArrow,
+  SelectScrollUpArrow,
   SelectSelectAll,
   SelectSeparator,
   SelectStatus,

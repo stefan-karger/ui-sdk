@@ -22,6 +22,7 @@ import { on } from "../kernel/events"
 import { isDragPress, swallowNextClick } from "../drag-and-drop/pointer"
 import {
   axisPoint,
+  isVertical,
   scrollContext,
   scrollForward,
   translateValue,
@@ -29,9 +30,9 @@ import {
 import {
   afterFirstFrame,
   openHold,
-  reducedFade,
-  reducedSettle,
+  reducedMotionSettle,
   sampleTranslate,
+  startAt,
   type SheetDriver,
   type SheetDriverOptions,
 } from "./sheet-driver"
@@ -168,9 +169,9 @@ function createPointerDriver(options: SheetDriverOptions) {
     const to = effect.to <= 0 ? closed : effect.to
     const isFade = options.reducedMotion() && (from === closed || to === closed)
     const motion = options.reducedMotion()
-      ? reducedMotion(from, to, isFade)
+      ? reducedMotionSettle(from, to, isFade)
       : springMotion(from, to, effect)
-    writeTranslate(isFade ? Math.max(to, 0) : to)
+    writeTranslate(isFade ? Math.max(from, to) : to)
     if (
       (Math.abs(to - from) < 0.5 && effect.velocity === 0) ||
       motion.duration === 0
@@ -215,7 +216,7 @@ function createPointerDriver(options: SheetDriverOptions) {
         finishSettle()
       }
     }
-    animation.startTime = startTime
+    startAt(animation, startTime)
     options.onMotion({
       type: "settle",
       extentAt: motion.extentAt,
@@ -243,17 +244,6 @@ function createPointerDriver(options: SheetDriverOptions) {
     }
   }
 
-  function reducedMotion(from: number, to: number, isFade: boolean) {
-    const duration = isFade ? reducedFade : reducedSettle
-    const ease = (t: number) => 1 - (1 - t) ** 3
-    return {
-      duration,
-      easing: "cubic-bezier(0.33, 1, 0.68, 1)",
-      extentAt: (elapsed: number) =>
-        from + (to - from) * ease(Math.min(1, elapsed / duration)),
-    }
-  }
-
   function stopAnimation() {
     animation?.cancel()
     animation = null
@@ -272,6 +262,7 @@ function createPointerDriver(options: SheetDriverOptions) {
     if (state.restingIndex < 0) {
       closing = null
       targetId = null
+      writeTranslate(options.closedExtent())
       return options.onRest(null)
     }
     targetId = options.config().snapPoints[state.restingIndex].id
@@ -329,7 +320,8 @@ function createPointerDriver(options: SheetDriverOptions) {
   function onTouchStart(event: TouchEvent) {
     const taken = press !== null && isDragPress(press)
     press = null
-    if (touch || event.touches.length > 1 || closing || taken) {
+    // A fading sheet already rests in place, so a press on it isn't a catch.
+    if (touch || event.touches.length > 1 || closing || fade || taken) {
       return
     }
     if (!options.owns(event.target) || isIgnored(event.target)) {
@@ -456,7 +448,8 @@ function createPointerDriver(options: SheetDriverOptions) {
       event.pointerType === "touch" ||
       event.button !== 0 ||
       pointerId !== null ||
-      closing
+      closing ||
+      fade
     ) {
       return
     }
@@ -572,6 +565,21 @@ function createPointerDriver(options: SheetDriverOptions) {
     }
   }
 
+  // A sheet that transitions its own size already animates the change, and a
+  // slide toward each frame's size would trail it off the edge.
+  const resizing = () => {
+    const size = isVertical(options.side())
+      ? /height|block-size/
+      : /width|inline-size/
+    return !!sheet
+      .getAnimations?.()
+      .some(
+        (animation) =>
+          "transitionProperty" in animation &&
+          size.test((animation as CSSTransition).transitionProperty)
+      )
+  }
+
   return {
     open(id, animate) {
       closing = null
@@ -658,7 +666,7 @@ function createPointerDriver(options: SheetDriverOptions) {
         // or its edge would leave the side of the viewport it's attached to.
         const from = Math.min(shown, options.size())
         state = initialState(from, kept)
-        if (immediate || Math.abs(extent - from) < 0.5) {
+        if (immediate || resizing() || Math.abs(extent - from) < 0.5) {
           state = initialState(extent, index)
           writeTranslate(extent)
           if (!immediate && id === targetId) {

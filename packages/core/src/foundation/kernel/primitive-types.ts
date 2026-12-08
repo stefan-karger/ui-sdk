@@ -41,7 +41,9 @@ type BaseSlotProps = { id?: string }
  * Promise that makes the part pending, so Vue passes it as a prop, not an
  * emit; `"id"` is a string the renderer makes unique when it's left out;
  * `"key"` is a list item's value, of any type, which keys the part by
- * `api.internal.keyOf(value)`, and which the parts inside it take as that key.
+ * `api.internal.keyOf(value)`; a part inside it that takes `value` with
+ * `from: "item"` gets that key. Without `keyOf`, a string keys it as is, and
+ * an object by its `value` or `id`.
  */
 type PropKind =
   | "string"
@@ -170,8 +172,11 @@ type SlotFields<State extends object, Api, Props, Public> = {
   /** Narrows which changes reach the slot's parts, built by `selects()`. */
   selects?: Selects<State, Api, Props>
   /**
-   * Activation: a click, which keys and screen readers send too. `{ none: "why" }`
-   * for a role that activates when another handler does it, like the author's own click.
+   * Activation: a click, which keys and screen readers send too. A `button`
+   * role, or no role and an element with `role="button"`, presses on Enter and
+   * Space when the element isn't a native button, field or link, as a native
+   * button does. `{ none: "why" }` for a role that activates when another
+   * handler does it, like the author's own click.
    */
   press?:
     | ((context: SlotContext<State, Api, Props>, event?: Event) => void)
@@ -632,7 +637,7 @@ type PrimitiveInstance = {
   part: (slot: any, props?: any, rendering?: boolean) => Part
   /** @internal Switches on a feature, for the parts our components ship. */
   use: (feature: Feature) => void
-  preview: (options: any) => object | undefined
+  preview: (options: any, rendering?: boolean) => object | undefined
   /** @internal Whether it derives state, which `preview` of its first options can hold. */
   derives: boolean
   /**

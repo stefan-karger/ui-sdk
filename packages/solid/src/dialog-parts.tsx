@@ -10,6 +10,8 @@ import type {
   DialogShortcutState,
   DialogTriggerProps,
   DialogTriggerState,
+  DialogViewportProps,
+  DialogViewportState,
 } from "@ui-sdk/core/dialog"
 import type { JSX } from "@solidjs/web"
 import {
@@ -23,11 +25,12 @@ import {
 import {
   noContainer,
   popupPart,
-  providesContainer,
+  rootContainer,
   resolvePopupContainer,
   useControllerEntry,
   useControllerTarget,
   usePopupContainer,
+  withTarget,
   type PopupContainer,
   type sheetViewport,
 } from "./popup"
@@ -37,6 +40,7 @@ import {
   providePrimitive,
   renderStatic,
   rootScope,
+  useNearest,
   usePart,
   usePrimitive,
   type PartProps,
@@ -81,6 +85,8 @@ function createDialogParts(
   const Context = createContext<DialogContextValue | null>(null)
   // Where the popup renders. Set on the root or the content.
   const ContainerContext = createContext<() => PopupContainer>(noContainer)
+  // The dialog of the viewport the app placed, whose content renders inside as it is.
+  const ViewportContext = createContext<DialogContextValue | null>(null)
 
   function useDialog() {
     const context = useContext(Context)
@@ -95,19 +101,11 @@ function createDialogParts(
   ) {
     const options = omit(props, "children", "container")
     const dialog = usePrimitive(primitive, () => options)
-    if (mayHaveProp(props, "controller")) {
-      useControllerEntry(() => props.controller, dialog)
-    }
-    const hasContainer = providesContainer(props, ContainerContext)
+    useControllerEntry(() => props.controller, dialog)
+    const container = rootContainer(props, ContainerContext)
     return providePrimitive(dialog, () => (
       <Context value={dialog}>
-        {hasContainer ? (
-          <ContainerContext value={() => props.container}>
-            {props.children}
-          </ContainerContext>
-        ) : (
-          props.children
-        )}
+        <ContainerContext value={container}>{props.children}</ContainerContext>
       </Context>
     ))
   })
@@ -133,55 +131,44 @@ function createDialogParts(
       payload: props.payload,
       shortcut: props.shortcut,
     })
-    if (
+    // Both branches render the same tree, so a wrapper's props, static on the
+    // server and not on the client, can't shift hydration keys.
+    const direct =
       nearest &&
       !mayHaveProp(props, "controller") &&
       !mayHaveProp(props, "shortcut")
-    ) {
-      return usePart(
-        nearest,
-        "trigger",
-        triggerProps(createUniqueId()),
-        rest,
-        "button"
-      )
-    }
     const dialog = useControllerTarget(() => props.controller, nearest)
+    const part = (dialog: DialogContextValue) =>
+      usePart(dialog, "trigger", triggerProps(createUniqueId()), rest, "button")
     return (
       <TriggerContext value={{ shortcut: () => props.shortcut, dialog }}>
-        <Show
-          when={dialog()}
-          keyed
-          // Until the dialog it names mounts, a trigger outside the dialog is a plain button.
-          fallback={renderStatic(
-            "button",
-            () => ({
-              attrs: {},
-              state: { open: false, disabled: !!props.disabled },
-            }),
-            merge(rest, {
-              type: "button",
-              get disabled() {
-                return props.disabled && !props.focusableWhenDisabled
-              },
-              get "aria-disabled"() {
-                return (
-                  (props.disabled && props.focusableWhenDisabled) || undefined
-                )
-              },
-            })
-          )}
-        >
-          {(dialog) =>
-            usePart(
+        {direct
+          ? part(nearest)
+          : withTarget(
               dialog,
-              "trigger",
-              triggerProps(createUniqueId()),
-              rest,
-              "button"
-            )
-          }
-        </Show>
+              part,
+              // Until the dialog it names mounts, a trigger outside the dialog is a plain button.
+              () =>
+                renderStatic(
+                  "button",
+                  () => ({
+                    attrs: {},
+                    state: { open: false, disabled: !!props.disabled },
+                  }),
+                  merge(rest, {
+                    type: "button",
+                    get disabled() {
+                      return props.disabled && !props.focusableWhenDisabled
+                    },
+                    get "aria-disabled"() {
+                      return (
+                        (props.disabled && props.focusableWhenDisabled) ||
+                        undefined
+                      )
+                    },
+                  })
+                )
+            )}
       </TriggerContext>
     )
   }
@@ -191,13 +178,31 @@ function createDialogParts(
     return popupPart(useDialog(), "backdrop", () => ({}), props, target)
   }
 
+  function Viewport(
+    props: PartProps<"div", DialogViewportState> & DialogViewportProps
+  ) {
+    const dialog = useDialog()
+    const target = usePopupContainer(useContext(ContainerContext))
+    const viewport = () => ({ placed: true, keepMounted: props.keepMounted })
+    const rest = omit(props, "keepMounted")
+    return (
+      <ViewportContext value={dialog}>
+        {popupPart(dialog, "viewport", viewport, rest, target)}
+      </ViewportContext>
+    )
+  }
+
   function Content<Payload = unknown>(props: ContentPartProps<Payload>) {
+    const dialog = useDialog()
+    const placed = useContext(ViewportContext) === dialog
     const target = resolvePopupContainer(props, useContext(ContainerContext))
     const content = () => ({
       initialFocus: props.initialFocus,
       finalFocus: props.finalFocus,
       keepMounted: props.keepMounted,
       inline: props.inline,
+      // Core warns that it does nothing in a viewport.
+      container: placed ? props.container : undefined,
     })
     const rest = omit(
       props,
@@ -208,19 +213,32 @@ function createDialogParts(
       "container"
     )
     return popupPart(
-      useDialog(),
+      dialog,
       "content",
       content,
       rest,
       target,
-      viewport,
-      () => props.inline
+      placed ? undefined : viewport,
+      () => placed || props.inline
     )
   }
 
-  function Shortcut(props: ShortcutPartProps) {
+  return {
+    Root,
+    Trigger,
+    Backdrop,
+    Viewport,
+    Content,
+    Title: parts.Title,
+    Description: parts.Description,
+    Close: parts.Close,
+  }
+}
+
+function createDialogShortcut(primitive: typeof dialogPrimitive, name: string) {
+  return function Shortcut(props: ShortcutPartProps) {
     const trigger = useContext(TriggerContext)
-    const context = useContext(Context)
+    const context = useNearest(primitive)
     if (!context && !trigger) {
       throw new Error(`${name} parts must be used inside <${name}>.`)
     }
@@ -240,17 +258,6 @@ function createDialogParts(
       </Show>
     )
   }
-
-  return {
-    Root,
-    Trigger,
-    Backdrop,
-    Content,
-    Title: parts.Title,
-    Description: parts.Description,
-    Close: parts.Close,
-    Shortcut,
-  }
 }
 
-export { createDialogParts, type TriggerPartProps }
+export { createDialogParts, createDialogShortcut, type TriggerPartProps }

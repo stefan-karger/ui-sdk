@@ -1,7 +1,8 @@
 <!--
 @component
 The root: the slots, and the one real input over them. `id`, `autofocus`
-and the `aria-*` naming attributes go to that input.
+and the `aria-*` attributes for a field, like `aria-label`, `aria-invalid`
+and `aria-busy`, go to that input.
 @stable
 -->
 <script lang="ts">
@@ -12,7 +13,8 @@ and the `aria-*` naming attributes go to that input.
     type OTPInputState,
     type OTPInputValueChangeReason,
   } from "@ui-sdk/core/otp-input"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import { provideInstance } from "../instance"
   import { readOnlyOf } from "../text-control"
@@ -49,7 +51,7 @@ and the `aria-*` naming attributes go to that input.
     } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const otp = usePrimitive(otpInputPrimitive, () => ({
     id,
     get value() {
@@ -72,9 +74,10 @@ and the `aria-*` naming attributes go to that input.
       next: string,
       details: ChangeDetails<OTPInputValueChangeReason>
     ) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -100,7 +103,8 @@ and the `aria-*` naming attributes go to that input.
   })
   const fieldControl = field?.control(
     () => split.named.id as string | undefined,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

@@ -13,7 +13,8 @@ The control and the hidden native input that takes part in the form.
     type CheckedState,
   } from "@ui-sdk/core/checkbox"
   import { getContext, setContext } from "svelte"
-  import { useField, useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useField, useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import type { ToggleProps } from "../toggle-props"
   import { readOnlyOf } from "../text-control"
@@ -61,7 +62,7 @@ The control and the hidden native input that takes part in the form.
   const nearest = useField()
   const field =
     nearest && !(group && nearest === getContext(GroupFieldKey))
-      ? useFieldControl()
+      ? useJoinField()
       : null
   const checkbox = usePrimitive(checkboxPrimitive, () => ({
     id,
@@ -80,9 +81,10 @@ The control and the hidden native input that takes part in the form.
     controller,
     debug,
     onCheckedChange: (next: CheckedState, details: Details) => {
-      // The callback runs first, so canceling there also keeps a bound `checked` as it was.
+      // The callback runs first, so a cancel there keeps `checked`, and a value the parent sets there wins.
+      const before = checked
       onCheckedChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(checked, before)) {
         checked = next
       }
     },
@@ -92,7 +94,8 @@ The control and the hidden native input that takes part in the form.
   const input = useHandlePart(checkbox, "input")
   const control = field?.control(
     () => rest.id,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

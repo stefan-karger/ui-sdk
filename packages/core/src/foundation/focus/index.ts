@@ -13,8 +13,14 @@ export {
 } from "./collection"
 export { createFocusRecovery } from "./focus-recovery"
 export { type GridCell, type GridFocus } from "./grid-focus"
-export { keepFocus } from "./keep-focus"
-export { holdFocus, pressKeepsFocus } from "./press-keeps-focus"
+export { focusLost, keepFocus } from "./keep-focus"
+export { watchMoveWait } from "./move-wait"
+export {
+  createTouchPress,
+  holdFocus,
+  pressKeepsFocus,
+  type TouchPress,
+} from "./press-keeps-focus"
 export { createClaim, createRovingFocus, rovingStopOf } from "./roving-focus"
 export {
   followStop,

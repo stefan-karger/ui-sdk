@@ -1,6 +1,13 @@
 import type { Page } from "@playwright/test"
 import { expect, isSheet, lastAction, test, waitForStill } from "../fixtures"
-import { moveIntoShadowRoot } from "../fixtures/popup"
+import {
+  dropFocus,
+  emulateAndroidBack,
+  holdsFocus,
+  moveIntoShadowRoot,
+  pressBack,
+} from "../fixtures/popup"
+import { overflowAroundScrollArea } from "./forms.helpers"
 
 // A select-only combobox: a button that opens a listbox, following the WAI-ARIA
 // APG pattern https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/
@@ -86,6 +93,15 @@ test.describe("keyboard in the list", () => {
     await expect(option(page, "Banana")).toBeFocused()
     await page.keyboard.press("ArrowUp")
     await expect(option(page, "Apple")).toBeFocused()
+  })
+
+  test("focus stays in the list when its focused element is disabled", async ({
+    page,
+  }) => {
+    await openWithKeyboard(page)
+    await dropFocus(listbox(page), "disable")
+    await expect.poll(() => holdsFocus(listbox(page))).toBe(true)
+    await expect(listbox(page)).toBeVisible()
   })
 
   test("Home and End move to the first and last items", async ({ page }) => {
@@ -299,6 +315,22 @@ test.describe("pointer", () => {
   })
 })
 
+test.describe("Android's back gesture", { tag: "@enhancement" }, () => {
+  test("Back closes the list and returns focus to the trigger", async ({
+    browserName,
+    page,
+    open,
+  }) => {
+    test.skip(browserName !== "chromium", "CloseWatcher is in Chromium only.")
+    await emulateAndroidBack(page)
+    await open("select")
+    await openWithKeyboard(page)
+    await pressBack(page)
+    await expect(listbox(page)).toBeHidden()
+    await expect(trigger(page)).toBeFocused()
+  })
+})
+
 test.describe("value", () => {
   test("a disabled value stays in the trigger, and the list opens on the first enabled item", async ({
     page,
@@ -434,6 +466,14 @@ test.describe("forms", () => {
     await expect(page.getByRole("status", { name: "Submitted" })).toHaveText(
       "fruit=apple"
     )
+  })
+
+  test("the form input adds no overflow to the scroller around a scroll area", async ({
+    page,
+    open,
+  }) => {
+    await open("select", { required: "" })
+    expect(await overflowAroundScrollArea(page)).toEqual({ x: 0, y: 0 })
   })
 
   test("a disabled select can't be opened", async ({ page, open }) => {

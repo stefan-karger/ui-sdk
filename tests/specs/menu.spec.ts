@@ -14,7 +14,12 @@ import {
 import {
   addScroller,
   composingEscape,
+  dropFocus,
+  emulateAndroidBack,
+  holdsFocus,
   moveIntoShadowRoot,
+  openCloseWatchers,
+  pressBack,
 } from "../fixtures/popup"
 
 // Behavior follows the WAI-ARIA menu button pattern:
@@ -57,6 +62,15 @@ test.describe("trigger", () => {
     await page.getByRole("button", { name: "File" }).click()
     await expect(menuNamed(page, "File")).toBeVisible()
     await expect.poll(() => focusIsWithin(page, "menu")).toBe(true)
+  })
+
+  test("focus stays in the menu when its focused element leaves the page", async ({
+    page,
+  }) => {
+    await page.getByRole("button", { name: "File" }).click()
+    await dropFocus(menuNamed(page, "File"), "remove")
+    await expect.poll(() => focusIsWithin(page, "menu")).toBe(true)
+    await expect(menuNamed(page, "File")).toBeVisible()
   })
 
   test("click on the open trigger closes the menu", async ({ page }) => {
@@ -238,6 +252,58 @@ test.describe("activation", () => {
     await expect(trigger).toBeFocused()
   })
 
+  test("Enter and Space click the item once, as a pointer does", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const clicks: string[] = []
+      ;(window as unknown as { __clicks: string[] }).__clicks = clicks
+      document.addEventListener(
+        "click",
+        (event) => {
+          const item = (event.target as Element).closest("[role^=menuitem]")
+          if (item) {
+            clicks.push(item.textContent!.trim())
+          }
+        },
+        true
+      )
+    })
+    const clicks = () =>
+      page.evaluate(
+        () => (window as unknown as { __clicks: string[] }).__clicks
+      )
+    const trigger = page.getByRole("button", { name: "File" })
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.press(" ")
+    expect(await lastAction(page)).toBe("open")
+    await expect(menuNamed(page, "File")).toBeHidden()
+    await expect(trigger).toBeFocused()
+    expect(await trigger.evaluate((el) => el.matches(":focus-visible"))).toBe(
+      true
+    )
+
+    await page.keyboard.press("Enter")
+    const sidebar = page.getByRole("menuitemcheckbox", { name: "Show sidebar" })
+    const date = page.getByRole("menuitemradio", { name: "Date" })
+    await sidebar.focus()
+    await page.keyboard.press("Enter")
+    await expect(sidebar).toHaveAttribute("aria-checked", "false")
+    await date.focus()
+    await page.keyboard.press(" ")
+    await expect(date).toHaveAttribute("aria-checked", "true")
+    await page.getByRole("menuitem", { name: "Save" }).focus()
+    await page.keyboard.press("Enter")
+    await expect(menuNamed(page, "File")).toBeVisible()
+    expect(await clicks()).toEqual([
+      expect.stringMatching(/^Open…/),
+      "Show sidebar",
+      "Date",
+    ])
+  })
+
   test("clicking an item runs it and closes the menu", async ({ page }) => {
     await page.getByRole("button", { name: "File" }).click()
     await page.getByRole("menuitem", { name: "Delete" }).click()
@@ -344,6 +410,57 @@ test.describe("dismissal", () => {
   })
 })
 
+test.describe("Android's back gesture", { tag: "@enhancement" }, () => {
+  test.beforeEach(async ({ browserName, page, open }) => {
+    test.skip(browserName !== "chromium", "CloseWatcher is in Chromium only.")
+    await emulateAndroidBack(page)
+    await open("menu")
+    await page.getByRole("button", { name: "File" }).focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menuitem", { name: "New file" })).toBeFocused()
+  })
+
+  test("Back closes the menu and returns focus to the trigger", async ({
+    page,
+  }) => {
+    await pressBack(page)
+    await expect(menuNamed(page, "File")).toBeHidden()
+    await expect(page.getByRole("button", { name: "File" })).toBeFocused()
+  })
+
+  test("Back closes only the submenu, even when the browser asks the menu beneath to close too", async ({
+    page,
+  }) => {
+    await page.keyboard.type("sha")
+    await page.keyboard.press("ArrowRight")
+    await expect(page.getByRole("menuitem", { name: "Email" })).toBeFocused()
+    await pressBack(page, { watchers: 2 })
+    await expect(menuNamed(page, "Share")).toBeHidden()
+    await expect(menuNamed(page, "File")).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: "Share" })).toBeFocused()
+    await expect.poll(() => openCloseWatchers(page)).toBe(1)
+    await pressBack(page)
+    await expect(menuNamed(page, "File")).toBeHidden()
+  })
+
+  test("Back closes nested submenus one at a time, top first", async ({
+    page,
+  }) => {
+    await page.keyboard.type("sha")
+    await page.keyboard.press("ArrowRight")
+    await page.keyboard.type("mor")
+    await page.keyboard.press("ArrowRight")
+    await expect(page.getByRole("menuitem", { name: "Embed" })).toBeFocused()
+    await pressBack(page, { watchers: 3 })
+    await expect(menuNamed(page, "More")).toBeHidden()
+    await expect(menuNamed(page, "Share")).toBeVisible()
+    await expect.poll(() => openCloseWatchers(page)).toBe(2)
+    await pressBack(page)
+    await expect(menuNamed(page, "Share")).toBeHidden()
+    await expect(menuNamed(page, "File")).toBeVisible()
+  })
+})
+
 test.describe("submenu", () => {
   test.beforeEach(async ({ page }) => {
     await page.getByRole("button", { name: "File" }).focus()
@@ -377,6 +494,17 @@ test.describe("submenu", () => {
       }
     )
   }
+
+  test("focus stays in the submenu when its focused element leaves the page", async ({
+    page,
+  }) => {
+    await page.keyboard.press("ArrowRight")
+    await expect(page.getByRole("menuitem", { name: "Email" })).toBeFocused()
+    const submenu = menuNamed(page, "Share")
+    await dropFocus(submenu, "remove")
+    await expect.poll(() => holdsFocus(submenu)).toBe(true)
+    await expect(submenu).toBeVisible()
+  })
 
   test("ArrowLeft closes the submenu and returns focus to its trigger", async ({
     page,

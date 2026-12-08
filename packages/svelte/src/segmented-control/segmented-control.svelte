@@ -13,10 +13,12 @@ buttons, with an indicator that slides to the checked item.
     type SegmentedControlState,
     type SegmentedControlValueChangeReason,
   } from "@ui-sdk/core/segmented-control"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import { provideInstance } from "../instance"
   import Part from "../part.svelte"
   import { readOnlyOf } from "../text-control"
+  import { useToolbarScope } from "../toolbar-context"
   import {
     useHandlePart,
     usePrimitive,
@@ -68,9 +70,11 @@ buttons, with an indicator that slides to the checked item.
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
+  const toolbar = useToolbarScope()
   const control = usePrimitive(segmentedControl, () => ({
     id,
+    toolbar: toolbar(),
     get value() {
       return value
     },
@@ -85,9 +89,10 @@ buttons, with an indicator that slides to the checked item.
     controller: controller as SegmentedControlController | undefined,
     debug,
     onValueChange: (next: string | null, details: Details) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next as T | null, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next as T | null
       }
     },
@@ -96,7 +101,8 @@ buttons, with an indicator that slides to the checked item.
   const root = useHandlePart(control, "root")
   const fieldControl = field?.control(
     () => rest.id,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

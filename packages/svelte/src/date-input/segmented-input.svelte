@@ -13,7 +13,8 @@ names, its segments, and the hidden input the value submits with.
     DateInputValueChangeReason,
   } from "@ui-sdk/core/date-input"
   import { untrack, type Component } from "svelte"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import { provideInstance } from "../instance"
   import Part from "../part.svelte"
   import { readOnlyOf } from "../text-control"
@@ -54,7 +55,7 @@ names, its segments, and the hidden input the value submits with.
     } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const own = untrack(() => primitive)
   const handle = usePrimitive(own, () => ({
     id,
@@ -79,9 +80,10 @@ names, its segments, and the hidden input the value submits with.
       next: string | null,
       details: ChangeDetails<DateInputValueChangeReason>
     ) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -91,7 +93,8 @@ names, its segments, and the hidden input the value submits with.
   const hidden = useHandlePart(handle, "hidden-input")
   const group = field?.control(
     () => rest.id as string | undefined,
-    () => rest["aria-describedby"] as string | undefined
+    () => rest["aria-describedby"] as string | undefined,
+    () => rest["aria-label"] as string | undefined
   )
 </script>
 

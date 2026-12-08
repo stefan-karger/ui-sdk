@@ -2,6 +2,7 @@
 // console view. Core imports it as `#dev`, a conditional subpath import, so a
 // production build resolves `dev-stub.ts` instead and ships none of this.
 import type { ChangeReason } from "./details"
+import { lateValueWait } from "./draft"
 import { callbackName, defaultName } from "./option-names"
 import { ariaProblems, knownRoles, unmetNeeds } from "./roles"
 
@@ -570,7 +571,8 @@ const controls = new WeakMap<
 function checkControlled(
   from: { component: string; id: string },
   keys: string[],
-  options: object
+  options: object,
+  paired: string[]
 ) {
   const values = options as Record<string, unknown>
   let control = controls.get(from)
@@ -589,7 +591,12 @@ function checkControlled(
     const fallback = defaultName(key)
     const isControlled = values[key] !== undefined
     // Both from the start. A value that arrives later takes over from where the default started.
-    if (isControlled && !was.has(key) && values[fallback] !== undefined) {
+    if (
+      isControlled &&
+      !was.has(key) &&
+      values[fallback] !== undefined &&
+      !paired.includes(key)
+    ) {
       once(`${key}+`, `got \`${key}\` and \`${fallback}\`. Pass one.`)
     }
     if (was.get(key) && !isControlled) {
@@ -650,7 +657,7 @@ function expectControlled(
       `asked ${asked} (\`${info.reason}\`, \`${info.source}\`), and \`${info.key}\` stayed ${JSON.stringify(before)}. Update it in \`${callback}\`, right away even when a save or navigation follows, or call \`details.cancel()\` there to refuse.`,
       info
     )
-  }, 1000)
+  }, lateValueWait)
   waiting.set(info.key, { timer, before })
 }
 

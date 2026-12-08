@@ -12,7 +12,8 @@ Radios that share one value, with one tab stop and arrow keys between them.
     type RadioGroupValueChangeReason,
   } from "@ui-sdk/core/radio"
   import { setContext } from "svelte"
-  import { useField, useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useField, useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import { readOnlyOf } from "../text-control"
   import {
@@ -65,7 +66,7 @@ Radios that share one value, with one tab stop and arrow keys between them.
 
   const id = $props.id()
   setContext(GroupFieldKey, useField())
-  const field = useFieldControl()
+  const field = useJoinField()
   const group = usePrimitive(radioGroupPrimitive, () => ({
     id,
     get value() {
@@ -81,9 +82,10 @@ Radios that share one value, with one tab stop and arrow keys between them.
     controller: controller as RadioGroupController | undefined,
     debug,
     onValueChange: (next: string | null, details: Details) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next as T | null, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next as T | null
       }
     },
@@ -92,7 +94,8 @@ Radios that share one value, with one tab stop and arrow keys between them.
   const root = useHandlePart(group, "group")
   const control = field?.control(
     () => rest.id,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

@@ -16,7 +16,8 @@ the picker and that a form submits.
     type FileInputValueChangeReason,
     type FileRejection,
   } from "@ui-sdk/core/file-input"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import { provideInstance } from "../instance"
   import { useControllerEntry } from "../popup.svelte"
@@ -96,7 +97,7 @@ the picker and that a form submits.
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const fileInput = usePrimitive(fileInputPrimitive, () => ({
     id,
     get value() {
@@ -119,9 +120,10 @@ the picker and that a form submits.
     controller,
     debug,
     onValueChange: (next: File[], details: FileInputValueChangeDetails) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },

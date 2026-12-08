@@ -1,4 +1,4 @@
-import { type Layer } from "../../foundation/platform/layers"
+import { escapesLayerAbove, type Layer } from "../../foundation/platform/layers"
 import type { MenubarApi } from "../menubar/menubar"
 import type { ButtonElement } from "../../foundation/platform/button"
 import { isRTL } from "../../foundation/platform/env"
@@ -28,7 +28,11 @@ import {
   type PositionProps,
 } from "../../foundation/platform/position"
 import { sheetModal } from "../../foundation/popups/presentation"
-import { announcePending, isPromise } from "../../foundation/kernel/action"
+import {
+  type ActionDetails,
+  announcePending,
+  isPromise,
+} from "../../foundation/kernel/action"
 import { createOrder } from "../../foundation/kernel/order"
 import { createSafeArea } from "../../foundation/popups/safe-area"
 import { sourceOf } from "../../foundation/kernel/modality"
@@ -36,6 +40,7 @@ import { createTypeahead } from "../../foundation/text/typeahead"
 import {
   createDetails,
   type ChangeDetails,
+  type ChangeSource,
   withSource,
 } from "../../foundation/kernel/details"
 import { on } from "../../foundation/kernel/events"
@@ -96,8 +101,9 @@ type ItemProps = {
    * Runs when the item is selected, by pointer or keyboard, with the event that selected it, or a
    * new `select` Event when no DOM event did. Call `event.preventDefault()` to keep the menu open
    * and skip `onAction`. Return a Promise to mark the item pending until it settles, like `onAction`.
+   * `details.source` says how it was chosen, like `"agent"`.
    */
-  onSelect?: (event: Event) => unknown
+  onSelect?: (event: Event, details: ActionDetails) => unknown
 }
 
 type TriggerProps = {
@@ -287,7 +293,7 @@ function wait(
 function bindItemShortcuts(
   store: Store<MenuState>,
   layer: HTMLElement,
-  run: (value: string, event?: Event) => unknown
+  run: (value: string, source: ChangeSource) => unknown
 ) {
   let bound: MenuData | undefined
   let offs: (() => void)[] | undefined
@@ -305,8 +311,8 @@ function bindItemShortcuts(
       return
     }
     // Pending and failing like a press on the item. `onAction` hears no event,
-    // since the key press happened outside the menu.
-    const runShortcut = (value: string) => {
+    // since the key press happened outside the menu, but hears its source.
+    const runShortcut = (value: string, event: KeyboardEvent) => {
       const key = `shortcut:${value}`
       if (store.get().pending.includes(key)) {
         return
@@ -314,7 +320,7 @@ function bindItemShortcuts(
       if (store.get().error?.key === key) {
         store.set({ error: null })
       }
-      const result = run(value)
+      const result = run(value, changeSource("action", event))
       if (isPromise(result)) {
         wait(store, key, result, () => {})
       }
@@ -322,7 +328,11 @@ function bindItemShortcuts(
     const registered: (() => void)[] = []
     eachShortcut(shortcutItems, (value, shortcut) =>
       registered.push(
-        shortcutManager.register(shortcut, () => runShortcut(value), { layer })
+        shortcutManager.register(
+          shortcut,
+          (event) => runShortcut(value, event),
+          { layer }
+        )
       )
     )
     if (registered.length) {
@@ -379,7 +389,7 @@ type MenuNode = {
   getPayload: () => unknown
   show: (options?: Show) => Promise<PopupResult<MenuOpenChangeReason>>
   hide: (options?: Close) => boolean
-  runAction: (value: string, event?: Event) => unknown
+  runAction: (value: string, event?: Event, source?: ChangeSource) => unknown
   focusTrigger: () => void
   triggerElement: () => HTMLElement | undefined
   modalSetting: () => boolean | "pointer"
@@ -401,6 +411,7 @@ type MenuNode = {
     layer: () => Layer | undefined
     barArrow: (by: 1 | -1, event: KeyboardEvent) => boolean
     subscribe: (listener: () => void) => () => void
+    forgetEscape: () => void
   }
 }
 
@@ -428,6 +439,10 @@ function menuApiBody(
   // Counts closes, so an item's Promise that settles after the menu closed
   // doesn't close it again once it's reopened.
   let session = 0
+  // Accepted a close by Escape and stayed open, like a controlled submenu,
+  // since it or its parent last opened or closed. Its parent then takes the
+  // next Escape.
+  let escapeAsked = false
   // NaN until the pointer first moves, so the first move always counts.
   let pointerX = NaN
   let pointerY = NaN
@@ -529,6 +544,8 @@ function menuApiBody(
               ? "popover"
               : options().presentation,
         onOpenChange(open) {
+          escapeAsked = false
+          children.forEach((child) => child.internal.forgetEscape())
           parent?.internal.childOpenChanged(id, open)
           bar()?.internal.openChanged(id, open)
           if (open) {
@@ -550,6 +567,7 @@ function menuApiBody(
               focusTriggerItem()
             }
           : undefined,
+        takesEscape: parent && (() => !escapeAsked && parent.isOpen()),
         // A sibling, or another menu of the menubar, that refuses to close stays the open one.
         open(request, open) {
           const { event } = request
@@ -611,7 +629,14 @@ function menuApiBody(
       MenuPayloadChangeReason
     >
   >
-  const { show, hide } = control
+  const { show } = control
+
+  function hide(request: Close = {}) {
+    const accepted = control.hide(request)
+    escapeAsked ||=
+      accepted && request.reason === "escape-key" && store.get().open
+    return accepted
+  }
 
   // check-code: allow return-type recursive, so TypeScript cannot infer it.
   function root(): MenuNode {
@@ -752,6 +777,25 @@ function menuApiBody(
     return own ?? groupProps?.defaultValue ?? null
   }
 
+  function notifyCheckable<Value, Reason extends string>(
+    value: Value,
+    reason: Reason,
+    event: Event | undefined,
+    own: ((value: Value, details: ChangeDetails<Reason>) => void) | undefined,
+    extra: Record<string, string>,
+    shared: ((value: Value, details: any) => void) | undefined
+  ) {
+    const source = changeSource(reason, event)
+    const ownDetails = createDetails({ reason, event }, source)
+    own?.(value, ownDetails)
+    if (ownDetails.canceled) {
+      return false
+    }
+    const sharedDetails = createDetails({ reason, event, ...extra }, source)
+    shared?.(value, sharedDetails)
+    return !sharedDetails.canceled
+  }
+
   // Toggles a checkbox item. Its own callback hears first, then the root menu's,
   // and either can cancel.
   function setCheckbox(
@@ -760,20 +804,16 @@ function menuApiBody(
     reason: MenuCheckedChangeReason = "item-press"
   ) {
     const next = !checkboxValue(itemProps)
-    const details = createDetails(
-      { reason, event },
-      changeSource(reason, event)
-    )
-    itemProps.onCheckedChange?.(next, details)
-    if (details.canceled) {
-      return false
-    }
-    const shared = createDetails(
-      { reason, event, value: itemProps.value },
-      changeSource(reason, event)
-    )
-    root().options().onCheckedChange?.(next, shared)
-    if (shared.canceled) {
+    if (
+      !notifyCheckable(
+        next,
+        reason,
+        event,
+        itemProps.onCheckedChange,
+        { value: itemProps.value },
+        root().options().onCheckedChange
+      )
+    ) {
       return false
     }
     if (itemProps.checked === undefined) {
@@ -794,20 +834,16 @@ function menuApiBody(
     if (radioValue(group) === value) {
       return false
     }
-    const details = createDetails(
-      { reason, event },
-      changeSource(reason, event)
-    )
-    groupProps?.onValueChange?.(value, details)
-    if (details.canceled) {
-      return false
-    }
-    const shared = createDetails(
-      { reason, event, group },
-      changeSource(reason, event)
-    )
-    root().options().onValueChange?.(value, shared)
-    if (shared.canceled) {
+    if (
+      !notifyCheckable(
+        value,
+        reason,
+        event,
+        groupProps?.onValueChange,
+        { group },
+        root().options().onValueChange
+      )
+    ) {
       return false
     }
     if (groupProps?.value === undefined) {
@@ -866,8 +902,11 @@ function menuApiBody(
       }
       top.hide({ reason: "item-press", event, focus: "unless-moved" })
     },
-    runAction: (value: string, event?: Event) =>
-      options().onAction?.(value, { event }),
+    runAction: (
+      value: string,
+      event?: Event,
+      source = changeSource("action", event)
+    ) => options().onAction?.(value, { event, source }),
     wait(key: string, pending: PromiseLike<unknown>, done: () => void) {
       const started = session
       wait(store, key, pending, () => started === session && done())
@@ -921,6 +960,9 @@ function menuApiBody(
         hover(el, event)
       },
       cancelHoverOpen: () => clearTimeout(hoverTimer),
+      forgetEscape() {
+        escapeAsked = false
+      },
       trackPointer(event: PointerEvent) {
         if (event.pointerType === "touch") {
           return
@@ -929,6 +971,7 @@ function menuApiBody(
         pointerY = event.clientY
       },
       popup,
+      arrowElement: () => element("arrow"),
       presentation,
       firstTrigger: kit.internal.firstTrigger,
       layer: () => popup.layer(),
@@ -1059,9 +1102,9 @@ function menuApiBody(
     }
     openedByHover = false
     const start = { x: event.clientX, y: event.clientY }
-    const off = on(window, "pointerup", (up) => {
+    const off = on(trigger.ownerDocument, "pointerup", (up) => {
       off()
-      // The window sees only the shadow host around a trigger in a shadow root.
+      // The document sees only the shadow host around a trigger in a shadow root.
       const target = up.composedPath()[0] as HTMLElement
       // A release off the trigger sends it no click, so the next click, like Enter, is a new press.
       if (!composedContains(trigger, target)) {
@@ -1234,14 +1277,26 @@ function menuApiBody(
         }
         return
       case "Escape": {
-        event.preventDefault()
         // A submenu the pointer opened leaves focus on its trigger here, and it
         // closes first, as it does with focus inside it.
         const child = openChild()
-        if (child) {
+        const layer = child ? child.internal.layer() : popup.layer()
+        // A layer above, like a dialog an item opened before focus moved into
+        // it, takes the key once it reaches the document.
+        if (escapesLayerAbove(layer?.order ?? 0, target.ownerDocument)) {
+          return
+        }
+        if (child && child.internal.layer()?.takesEscape?.() !== false) {
+          event.preventDefault()
           child.hide({ reason: "escape-key", event, focus: false })
           return
         }
+        // A submenu held open after an Escape declines the next one, and the
+        // document passes it to the layer beneath.
+        if (popup.layer()?.takesEscape?.() === false) {
+          return
+        }
+        event.preventDefault()
         if (parent) {
           hide({ reason: "escape-key", event, focus: false })
           focusTriggerItem()
@@ -1269,31 +1324,17 @@ function menuApiBody(
           }
           typeahead.reset()
         }
-        if (
-          !current ||
-          current.disabled() ||
-          current.openSubmenu ||
-          current.el.matches("a[href]")
-        ) {
-          event.preventDefault()
-          if (!current || current.disabled()) {
-            return
-          }
-          const el = current.el
-          if (current.openSubmenu) {
-            current.openSubmenu("first", "trigger-press", event)
-          }
-          // Links follow themselves, so routers, targets and modifier handling all
-          // work. The click activates the item like a pointer press, and reports the key.
-          else {
-            withSource(sourceOf(event), () => el.click())
-          }
+        event.preventDefault()
+        if (!current || current.disabled()) {
           return
         }
-        // Activates before preventing the key's default, so `event.preventDefault()`
-        // in `onSelect` can still keep the menu open.
-        current.activate(event)
-        event.preventDefault()
+        if (current.openSubmenu) {
+          current.openSubmenu("first", "trigger-press", event)
+          return
+        }
+        // Items activate through a click, as buttons and links do for these keys, so
+        // the item's click handler runs and a link follows itself. The click reports the key.
+        withSource(sourceOf(event), () => current.el.click())
         return
       }
     }
@@ -1331,6 +1372,8 @@ type MenuState = {
   // Whether it's a submenu, and whether a menubar may hold it, known from the
   // start: a closed root menu renders its trigger before it has an api.
   nested: boolean
+  // The content has its own aria-label, which its trigger's name would hide.
+  named?: boolean
   barred: boolean
   open: boolean
   // True while the popup is in the DOM, including while it animates out.

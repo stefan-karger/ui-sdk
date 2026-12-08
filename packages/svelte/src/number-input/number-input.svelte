@@ -12,8 +12,9 @@ The root, and the hidden input that submits the number as is.
     type NumberInputValueChangeReason,
   } from "@ui-sdk/core/number-input"
   import { setContext } from "svelte"
+  import { sameShape } from "../bindable.svelte"
   import { useControllerEntry } from "../controller-target.svelte"
-  import { useFieldControl, useFieldControlId } from "../field/context"
+  import { useJoinField, useFieldControlId } from "../field/context"
   import Part from "../part.svelte"
   import { readOnlyOf } from "../text-control"
   import {
@@ -53,7 +54,7 @@ The root, and the hidden input that submits the number as is.
     } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const controlId = useFieldControlId()
   const numberInput = usePrimitive(numberInputPrimitive, () => ({
     id,
@@ -81,9 +82,10 @@ The root, and the hidden input that submits the number as is.
       next: Value,
       details: ChangeDetails<NumberInputValueChangeReason>
     ) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },

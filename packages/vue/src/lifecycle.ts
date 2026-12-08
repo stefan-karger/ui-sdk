@@ -1,11 +1,16 @@
 import {
+  callWithErrorHandling,
+  ErrorCodes,
+  Fragment,
   getCurrentInstance,
   getCurrentScope,
   onActivated,
   onDeactivated,
+  queuePostFlushCb,
   shallowRef,
   watch,
   type ComponentInternalInstance,
+  type ComponentPublicInstance,
   type ShallowRef,
   type SuspenseBoundary,
 } from "vue"
@@ -30,6 +35,61 @@ function useKeptAway() {
 }
 
 type PartRef = (el: HTMLElement | null) => void
+
+let pending: (() => void)[] | null = null
+
+// Vue hands refs over children first, before it inserts the new subtree, so
+// a part binds the first time after Vue's flush, in the order Vue gave.
+function bindAfterFlush(bind: () => void) {
+  if (pending) {
+    pending.push(bind)
+    return
+  }
+  const binds = (pending = [bind])
+  // The id Vue gives its own template refs: before mounted hooks, and within
+  // a flush already running, like a deferred Teleport's.
+  const flush = () => {
+    pending = null
+    binds.forEach((next) => next())
+  }
+  queuePostFlushCb(Object.assign(flush, { id: -1 }))
+}
+
+// A component whose root is a fragment, like a `<slot>`, has an empty text
+// node for its `$el` unless it exposes one. The part's element is then the
+// one in the fragment that got the part's `data-slot`, or the first one.
+function elementOf(value: unknown) {
+  if (!value || typeof value !== "object" || !("$el" in value)) {
+    return value as HTMLElement | null
+  }
+  const { $el, $ } = value as ComponentPublicInstance
+  if ($el?.nodeType === Node.ELEMENT_NODE) {
+    return $el as HTMLElement
+  }
+  let tree = $.subTree
+  while (tree.component) {
+    tree = tree.component.subTree
+  }
+  if (tree.type !== Fragment) {
+    return $el as HTMLElement | null
+  }
+  const slot = $.vnode.props?.["data-slot"]
+  let first: HTMLElement | null = null
+  for (
+    let node = tree.el;
+    node && node !== tree.anchor;
+    node = node.nextSibling
+  ) {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      continue
+    }
+    if (node.getAttribute("data-slot") === slot) {
+      return node as HTMLElement
+    }
+    first ??= node as HTMLElement
+  }
+  return first
+}
 
 /**
  * Binds an instance's parts to their elements as Vue hands them over, and
@@ -78,7 +138,8 @@ function useBindings() {
   const held = new WeakMap<HTMLElement, Map<string, PartRef>>()
   const outside = {}
   return (ref: PartRef, slot: string) => {
-    const owner = getCurrentInstance() ?? outside
+    const instance = getCurrentInstance()
+    const owner = instance ?? outside
     let own = refs.get(owner)
     if (!own) {
       refs.set(owner, (own = new WeakMap()))
@@ -91,11 +152,17 @@ function useBindings() {
     const suspense = (owner as { suspense?: SuspenseBoundary | null }).suspense
     // The element this component handed over.
     let mine: HTMLElement | null = null
+    const bindMine = () => {
+      const el = mine
+      // Vue's post-flush loop calls jobs bare, so a bind that throws would
+      // skip the app's error handler and stop every job after it.
+      if (!isReleased && el && bound.get(ref) === el) {
+        callWithErrorHandling(ref, instance, ErrorCodes.FUNCTION_REF, [el])
+      }
+    }
     wrapped = (value) => {
       // Components hand refs their instance. Parts need the element.
-      const el = (
-        value && typeof value === "object" && "$el" in value ? value.$el : value
-      ) as HTMLElement | null
+      const el = elementOf(value)
       if (!el) {
         const last = mine
         mine = null
@@ -105,6 +172,12 @@ function useBindings() {
         }
         bound.delete(ref)
         return ref(null)
+      }
+      // Vue calls a ref again on every update. Handing back the same element
+      // doesn't take the part from another component's element that has it,
+      // like a second title, or the two would trade it on every render.
+      if (mine === el && bound.has(ref) && bound.get(ref) !== el) {
+        return
       }
       let slots = held.get(el)
       if (!slots) {
@@ -118,6 +191,7 @@ function useBindings() {
           previous(null)
         }
       }
+      const isFirst = mine !== el
       mine = el
       bound.set(ref, el)
       if (isReleased) {
@@ -128,6 +202,8 @@ function useBindings() {
       // the effects Vue holds back until the branch shows.
       if (suspense?.pendingBranch) {
         suspense.effects.push(() => bound.get(ref) === el && ref(el))
+      } else if (isFirst) {
+        bindAfterFlush(bindMine)
       } else {
         ref(el)
       }

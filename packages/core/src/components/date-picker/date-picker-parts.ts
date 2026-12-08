@@ -16,6 +16,7 @@ import {
   setComponentValidity,
   takeTypedText,
 } from "../../foundation/forms/form"
+import { closeToFields } from "../../foundation/forms/field-root"
 import { afterReset } from "../../foundation/forms/value"
 import { pageLocale } from "../../foundation/text/locale"
 import {
@@ -58,6 +59,7 @@ import {
   type DatePickerApi,
   type State,
 } from "./date-picker-api"
+import { bindButtonElement } from "../../foundation/platform/button"
 
 const indexOf = (props: DatePickerInputProps) => (props.end ? 1 : 0)
 
@@ -113,10 +115,12 @@ const datePickerSlots = (slot: SlotFactory<State, DatePickerApi>) => ({
           valueMissing: () => false,
           message: () => "",
           // Text that isn't a date is a bad input, like a native date input's.
+          // Read-only, it's barred from validation, as its inputs are.
           invalid: () => {
             const state = store.get()
             if (
               isDisabled(state) ||
+              state.readOnly ||
               (!invalidAt(state, 0) && !invalidAt(state, 1))
             ) {
               return undefined
@@ -278,6 +282,7 @@ const datePickerSlots = (slot: SlotFactory<State, DatePickerApi>) => ({
     on: {
       keydown: (event, { api }) => api.internal.popup.triggerKeydown(event),
     },
+    bind: (el) => bindButtonElement(el),
     press({ api, store }, event) {
       if (isDisabled(store.get())) {
         return
@@ -303,7 +308,15 @@ const datePickerSlots = (slot: SlotFactory<State, DatePickerApi>) => ({
       finalFocus: "string",
       keepMounted: "boolean",
     },
-    connect: registerPopupElement,
+    // A field around the date picker doesn't reach into its popup: an input there is its own.
+    connect(el) {
+      const unregister = registerPopupElement(el)
+      const release = closeToFields(el)
+      return () => {
+        unregister()
+        release()
+      }
+    },
     state: (state) => ({ open: state.open, presentation: state.presentation }),
     present: (state, { props }) => state.mounted || !!props.keepMounted,
     attrs: (state, { id }) => ({
@@ -322,7 +335,8 @@ const datePickerSlots = (slot: SlotFactory<State, DatePickerApi>) => ({
     },
     bind(el, part) {
       const { internal } = part.api
-      return internal.presentation.bind(el, {
+      const release = closeToFields(el)
+      const unbind = internal.presentation.bind(el, {
         anchor: () =>
           contentAnchor(
             el,
@@ -334,6 +348,10 @@ const datePickerSlots = (slot: SlotFactory<State, DatePickerApi>) => ({
         rendered: (listener) => onProps(part, listener),
         initialFocus: internal.initialFocus,
       })
+      return () => {
+        unbind()
+        release()
+      }
     },
   }),
 

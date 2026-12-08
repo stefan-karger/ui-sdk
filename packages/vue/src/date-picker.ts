@@ -33,7 +33,7 @@ import {
 } from "./calendar"
 import { CalendarKey, type CalendarHandle } from "./calendar-context"
 import { slotContent } from "./children"
-import { useFieldControl } from "./field-context"
+import { FieldKey, useFieldControl } from "./field-context"
 import {
   containerProp,
   renderPopup,
@@ -97,7 +97,9 @@ const DatePicker = withElement(
       pageBy: String as PropType<"month" | "page">,
       locale: String,
       weekStartsOn: Number,
-      weekdayFormat: String as PropType<"narrow" | "short" | "long">,
+      weekdayFormat: String as PropType<
+        "narrow" | "short" | "long" | "two-letter"
+      >,
       monthFormat: String as PropType<"narrow" | "short" | "long">,
       fixedWeeks: optionalBoolean,
       showOutsideDays: optionalBoolean,
@@ -342,6 +344,8 @@ const DatePickerContent = withElement(
     },
     slots: Object as PartSlots<typeof datePickerPrimitive, "content">,
     setup(props, { slots }) {
+      // A field around the date picker doesn't reach into its popup: an input there is its own.
+      provide(FieldKey, null)
       const picker = useDatePicker()
       const fromRoot = inject(ContainerKey, () => undefined)
       const target = usePopupContainer(() => props.container ?? fromRoot())

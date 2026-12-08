@@ -1,7 +1,8 @@
 import type { Primitive, PropsOf, SlotName } from "@ui-sdk/core"
-import { portalTarget } from "@ui-sdk/core/renderer"
+import { portalTarget, renderedAt } from "@ui-sdk/core/renderer"
 import { isServer, Portal, type JSX } from "@solidjs/web"
 import {
+  children,
   createContext,
   createMemo,
   isHydrating,
@@ -40,15 +41,16 @@ function resolvePopupContainer(
   )
 }
 
-// A root without a container still provides one under a root of its kind that
-// names one, so its content does not pick that one up.
-function providesContainer(
+// A root's container. Under a root of its kind that names one, a root without
+// one still gives its own, so its content does not pick that one up.
+function rootContainer(
   props: { container?: PopupContainer },
-  context: Context<() => PopupContainer>
+  context?: Context<() => PopupContainer>
 ) {
-  return (
-    mayHaveProp(props, "container", true) || useContext(context) !== noContainer
-  )
+  const outer = context ? useContext(context) : noContainer
+  return mayHaveProp(props, "container", true) || outer !== noContainer
+    ? () => props.container
+    : outer
 }
 
 // Renders a popup in place, in the top layer, or into its container. Without
@@ -75,7 +77,27 @@ function renderPopup(
   )
   return (
     <Show when={target()} fallback={content()}>
-      {(mount) => <Portal mount={mount() as Element}>{content()}</Portal>}
+      {(mount) => {
+        // The nodes it moves sit where the portal is in the page: a node it
+        // leaves there, or while hydrating, a getter for one.
+        let place: Node | (() => Node) | undefined
+        const at = () => (typeof place === "function" ? place() : place)
+        const nodes = children(content)
+        const placed = () => {
+          for (const node of nodes.toArray()) {
+            if (node instanceof Node) {
+              renderedAt(node, at)
+            }
+          }
+          return nodes()
+        }
+        // Uncalled, so the portal swaps changed nodes in place rather than
+        // removing its content and appending it again after other popups.
+        const inside = placed as unknown as JSX.Element
+        place = (<Portal mount={mount() as Element}>{inside}</Portal>) as
+          Node | (() => Node)
+        return place as JSX.Element
+      }}
     </Show>
   )
 }
@@ -133,7 +155,7 @@ export {
   noContainer,
   type PopupContainer,
   popupPart,
-  providesContainer,
+  rootContainer,
   renderPopup,
   resolvePopupContainer,
   sheetViewport,

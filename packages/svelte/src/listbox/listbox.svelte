@@ -13,7 +13,8 @@ An always-visible list to choose one option from, or several with `multiple`.
     type ListboxState,
     type ListboxValueChangeReason,
   } from "@ui-sdk/core/listbox"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import { provideInstance } from "../instance"
   import { readOnlyOf } from "../text-control"
@@ -98,7 +99,7 @@ An always-visible list to choose one option from, or several with `multiple`.
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const listbox = usePrimitive(listboxPrimitive, () => ({
     id,
     get value() {
@@ -123,9 +124,10 @@ An always-visible list to choose one option from, or several with `multiple`.
     controller,
     debug,
     onValueChange: (next: unknown, details: Details) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -135,7 +137,8 @@ An always-visible list to choose one option from, or several with `multiple`.
   const root = useHandlePart(listbox, "root")
   const control = field?.control(
     () => rest.id as string | undefined,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
   // The hidden inputs that take part in a form: one for the value, or one
   // more per value with `multiple`. The input's attributes change with the

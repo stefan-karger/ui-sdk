@@ -10,7 +10,8 @@ A native <input>, wired to the Field it's in.
     type InputState,
     type InputValueChangeReason,
   } from "@ui-sdk/core/input"
-  import { useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useJoinField } from "../field/context"
   import NativeInput from "../native-input.svelte"
   import {
     controlProps,
@@ -35,7 +36,7 @@ A native <input>, wired to the Field it's in.
   }: TextPartProps<"input", InputState> & TextControlProps = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const input = usePrimitive(inputPrimitive, () => ({
     id,
     get value() {
@@ -48,9 +49,10 @@ A native <input>, wired to the Field it's in.
       next: string,
       details: ChangeDetails<InputValueChangeReason>
     ) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next, details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next
       }
     },
@@ -63,7 +65,8 @@ A native <input>, wired to the Field it's in.
   )
   const control = field?.control(
     () => rest.id as string | undefined,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
   // A controlled value is the DOM property, which the spread writes on every
   // change. A default is the `value` attribute, which a form reset returns to,

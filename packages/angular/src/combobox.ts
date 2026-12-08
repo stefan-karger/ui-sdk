@@ -33,7 +33,7 @@ import {
   withStar,
 } from "./inputs.ts"
 import { emitChange } from "./outputs.ts"
-import { useFieldControl } from "./field-context.ts"
+import { FieldContext, useFieldControl } from "./field-context.ts"
 import { useFormInputs, useOwedFormInputs } from "./native-input.ts"
 import {
   PopupRoot,
@@ -50,10 +50,18 @@ import {
   type PopupContainer,
 } from "./use-primitive.ts"
 import {
+  comboboxArrow,
   comboboxChips,
+  comboboxClear,
   comboboxCreate,
+  comboboxEmpty,
   comboboxItemIcons,
+  comboboxItemIndicator,
+  comboboxItemText,
   comboboxSelectAll,
+  comboboxStatus,
+  comboboxTrigger,
+  comboboxValue,
   selectAllKey,
 } from "@ui-sdk/core/renderer"
 import { listEntry, useEmptyMessage, useMarkedText } from "./list-context.ts"
@@ -327,8 +335,16 @@ class ComboboxInput {
  */
 @Directive({ selector: "[uiComboboxTrigger]", exportAs: "uiComboboxTrigger" })
 class ComboboxTrigger {
+  readonly #combobox = inject(ComboboxScope).handle
   /** The part's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "trigger").state
+  readonly state = usePart(this.#combobox, "trigger").state
+
+  constructor() {
+    useFeature(this.#combobox, comboboxTrigger)
+    // An input in the popup is made and destroyed with it, so the hidden
+    // form inputs go after the trigger when it comes first.
+    useOwedFormInputs(this.#combobox)
+  }
 }
 
 /**
@@ -338,7 +354,8 @@ class ComboboxTrigger {
 @Directive({
   selector: "[uiComboboxContent]",
   exportAs: "uiComboboxContent",
-  providers: [PopupScope],
+  // A field around the combobox doesn't reach into its popup: an input there searches the list.
+  providers: [PopupScope, { provide: FieldContext, useValue: null }],
 })
 class ComboboxContent {
   /** Which side of the input the list opens on. */
@@ -453,15 +470,17 @@ class ComboboxItem {
  */
 @Directive({ selector: "[uiComboboxItemText]", exportAs: "uiComboboxItemText" })
 class ComboboxItemText {
+  readonly #combobox = inject(ComboboxScope).handle
   readonly #item = inject(ComboboxItem)
   readonly #marked = useMarkedText()
   /** The text's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "item-text", () => ({
+  readonly state = usePart(this.#combobox, "item-text", () => ({
     id: this.#item.key(),
     text: this.#marked.text() ?? this.#item.text() ?? "",
   })).state
 
   constructor() {
+    useFeature(this.#combobox, comboboxItemText)
     this.#marked.show(() => this.state().segments)
   }
 }
@@ -475,21 +494,22 @@ class ComboboxItemText {
   exportAs: "uiComboboxItemIndicator",
 })
 class ComboboxItemIndicator {
+  readonly #combobox = inject(ComboboxScope).handle
   readonly #item = inject(ComboboxItem)
 
   /** Whether the indicator stays in the page while its item isn't selected. */
   readonly keepMounted = input(undefined, { transform: optionalBoolean })
 
   /** The part's state, as a signal. */
-  readonly state = usePart(
-    inject(ComboboxScope).handle,
-    "item-indicator",
-    () => ({
-      id: this.#item.key(),
-      item: this.#item.key(),
-      keepMounted: this.keepMounted(),
-    })
-  ).state
+  readonly state = usePart(this.#combobox, "item-indicator", () => ({
+    id: this.#item.key(),
+    item: this.#item.key(),
+    keepMounted: this.keepMounted(),
+  })).state
+
+  constructor() {
+    useFeature(this.#combobox, comboboxItemIndicator)
+  }
 
   static ngTemplateContextGuard(
     _directive: ComboboxItemIndicator,
@@ -551,12 +571,14 @@ class ComboboxSeparator {
  */
 @Directive({ selector: "[uiComboboxEmpty]", exportAs: "uiComboboxEmpty" })
 class ComboboxEmpty {
+  readonly #combobox = inject(ComboboxScope).handle
   /** The part's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "empty", () => ({
+  readonly state = usePart(this.#combobox, "empty", () => ({
     stash: true,
   })).state
 
   constructor() {
+    useFeature(this.#combobox, comboboxEmpty)
     useEmptyMessage(() => this.state().empty)
   }
 }
@@ -567,8 +589,13 @@ class ComboboxEmpty {
  */
 @Directive({ selector: "[uiComboboxStatus]", exportAs: "uiComboboxStatus" })
 class ComboboxStatus {
+  readonly #combobox = inject(ComboboxScope).handle
   /** The part's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "status").state
+  readonly state = usePart(this.#combobox, "status").state
+
+  constructor() {
+    useFeature(this.#combobox, comboboxStatus)
+  }
 }
 
 /**
@@ -577,13 +604,18 @@ class ComboboxStatus {
  */
 @Directive({ selector: "[uiComboboxClear]", exportAs: "uiComboboxClear" })
 class ComboboxClear {
+  readonly #combobox = inject(ComboboxScope).handle
   /** Whether the clear button stays in the page while there's nothing to clear. */
   readonly keepMounted = input(undefined, { transform: optionalBoolean })
 
   /** The part's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "clear", () => ({
+  readonly state = usePart(this.#combobox, "clear", () => ({
     keepMounted: this.keepMounted(),
   })).state
+
+  constructor() {
+    useFeature(this.#combobox, comboboxClear)
+  }
 
   static ngTemplateContextGuard(
     _directive: ComboboxClear,
@@ -599,6 +631,7 @@ class ComboboxClear {
  */
 @Directive({ selector: "[uiComboboxValue]", exportAs: "uiComboboxValue" })
 class ComboboxValue {
+  readonly #combobox = inject(ComboboxScope).handle
   /** With `multiple`, how many labels the `label` in its state shows before the rest are counted, as in "France, Chile and 2 more", joined the way the page's language joins lists, or in English with the default `getMoreLabel`. */
   readonly maxLabels = input(undefined, { transform: optionalNumber })
   /** The words for the labels past `maxLabels`. */
@@ -610,7 +643,7 @@ class ComboboxValue {
   })
 
   /** The value's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "value", () =>
+  readonly state = usePart(this.#combobox, "value", () =>
     withStar(this.uiComboboxValue(), {
       maxLabels: this.maxLabels(),
       getMoreLabel: this.getMoreLabel(),
@@ -618,6 +651,7 @@ class ComboboxValue {
   ).state
 
   constructor() {
+    useFeature(this.#combobox, comboboxValue)
     useText(() => this.state().label)
   }
 
@@ -635,8 +669,13 @@ class ComboboxValue {
  */
 @Directive({ selector: "[uiComboboxArrow]", exportAs: "uiComboboxArrow" })
 class ComboboxArrow {
+  readonly #combobox = inject(ComboboxScope).handle
   /** The part's state, as a signal. */
-  readonly state = usePart(inject(ComboboxScope).handle, "arrow").state
+  readonly state = usePart(this.#combobox, "arrow").state
+
+  constructor() {
+    useFeature(this.#combobox, comboboxArrow)
+  }
 }
 
 /**
@@ -925,6 +964,7 @@ export type {
   ComboboxPrimitive,
   ComboboxQueryChangeReason,
   ComboboxSelectAllState,
+  ComboboxSharedOptions,
   ComboboxStatusState,
   ComboboxTriggerState,
   ComboboxValue as ComboboxValueData,

@@ -13,7 +13,8 @@ each checkbox, sits in a field.
     type CheckboxGroupValueChangeReason,
   } from "@ui-sdk/core/checkbox"
   import { setContext } from "svelte"
-  import { useField, useFieldControl } from "../field/context"
+  import { sameShape } from "../bindable.svelte"
+  import { useField, useJoinField } from "../field/context"
   import Part from "../part.svelte"
   import {
     useHandlePart,
@@ -64,7 +65,7 @@ each checkbox, sits in a field.
   } = $props()
 
   const id = $props.id()
-  const field = useFieldControl()
+  const field = useJoinField()
   const group = usePrimitive(checkboxGroupPrimitive, () => ({
     id,
     get value() {
@@ -80,9 +81,10 @@ each checkbox, sits in a field.
     controller: controller as CheckboxGroupController | undefined,
     debug,
     onValueChange: (next: string[], details: Details) => {
-      // The callback runs first, so canceling there also keeps a bound `value` as it was.
+      // The callback runs first, so a cancel there keeps `value`, and a value the parent sets there wins.
+      const before = value
       onValueChange?.(next as T[], details)
-      if (!details.canceled) {
+      if (!details.canceled && sameShape(value, before)) {
         value = next as T[]
       }
     },
@@ -93,7 +95,8 @@ each checkbox, sits in a field.
   const input = useHandlePart(group, "group-input")
   const control = field?.control(
     () => rest.id,
-    () => rest["aria-describedby"]
+    () => rest["aria-describedby"],
+    () => rest["aria-label"]
   )
 </script>
 

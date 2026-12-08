@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test"
 import { expect, lastAction, test } from "../fixtures"
+import { overflowAroundScrollArea } from "./forms.helpers"
 
 // A text field with atomic tokens. The core owns the contenteditable DOM, so
 // tokens delete in one keystroke, the caret never lands inside one, and copy
@@ -56,6 +57,15 @@ test.describe("value", () => {
     expect(await text(page)).toBe(
       "[@a.ts](file:src/a.ts) and [@b.ts](file:src/b.ts)"
     )
+  })
+
+  test("token labels and the form input add no overflow to the scroller around a scroll area", async ({
+    page,
+    open,
+  }) => {
+    await open("token-input", { value: startValue })
+    await expect(chips(page)).toHaveText(["a.ts ×"])
+    expect(await overflowAroundScrollArea(page)).toEqual({ x: 0, y: 0 })
   })
 
   test("tokens and their remove parts mark a read-only or disabled input", async ({
@@ -503,6 +513,32 @@ test.describe("submit", () => {
     await session.send("Input.insertText", { text: "日本" })
     await expect(editor(page)).toContainText("日本")
     await expect(submitted(page)).toHaveText("")
+  })
+
+  test("an input method composing right after a token keeps what it commits", async ({
+    page,
+    open,
+    browserName,
+  }) => {
+    test.skip(
+      browserName !== "chromium",
+      "Only Chromium can drive an input method."
+    )
+    await open("token-input", { value: "Hi [@a.ts](file:src/a.ts) " })
+    await editor(page).focus()
+    await page.keyboard.press("Control+End")
+    await page.keyboard.press("Backspace")
+    const session = await page.context().newCDPSession(page)
+    for (const text of ["に", "にほ"]) {
+      await session.send("Input.imeSetComposition", {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      })
+    }
+    await session.send("Input.insertText", { text: "日本" })
+    await expect(editor(page)).toContainText("a.ts")
+    await expect(editor(page)).toHaveText(/日本$/)
   })
 })
 

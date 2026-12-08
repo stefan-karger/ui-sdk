@@ -44,7 +44,6 @@ import {
   createContext,
   createEffect,
   createMemo,
-  createProjection,
   createRoot,
   createSignal,
   createUniqueId,
@@ -52,6 +51,7 @@ import {
   omit,
   isHydrating,
   isStatic,
+  NotReadyError,
   onCleanup,
   onSettled,
   runWithOwner,
@@ -62,41 +62,24 @@ import {
   type Owner,
 } from "solid-js"
 
-// DOM event names to the prop names Solid types. Solid lowercases whatever
-// follows `on`, so the casing only matters for finding the user's handler.
+// Compound DOM event names to the prop names Solid types. Single-word names
+// match `propOf`'s fallback. Solid lowercases whatever follows `on`, so the
+// casing only matters for finding the user's handler.
 const eventProps: Record<string, string> = {
   beforeinput: "onBeforeInput",
   beforematch: "onBeforeMatch",
-  blur: "onBlur",
-  change: "onChange",
-  click: "onClick",
   contextmenu: "onContextMenu",
-  copy: "onCopy",
-  cut: "onCut",
   dblclick: "onDblClick",
-  drop: "onDrop",
-  error: "onError",
-  focus: "onFocus",
   focusin: "onFocusIn",
   focusout: "onFocusOut",
-  input: "onInput",
-  invalid: "onInvalid",
   keydown: "onKeyDown",
   keyup: "onKeyUp",
-  load: "onLoad",
   mousedown: "onMouseDown",
-  paste: "onPaste",
   pointerdown: "onPointerDown",
   pointerenter: "onPointerEnter",
   pointerleave: "onPointerLeave",
   pointermove: "onPointerMove",
   pointerup: "onPointerUp",
-  reset: "onReset",
-  scroll: "onScroll",
-  select: "onSelect",
-  submit: "onSubmit",
-  toggle: "onToggle",
-  wheel: "onWheel",
 }
 
 const propOf = (type: string) =>
@@ -244,6 +227,44 @@ function readPart<T>(
   return read()
 }
 
+// A store changes an object option in place, like `draft.crop.x = 0.3`, and
+// hands on the same object. Its fields are read here, which tracks them, and a
+// change hands on a copy, so what reads the option sees a new value.
+function createStoreObjects() {
+  const seen: Record<
+    string,
+    { from: object; fields: unknown[]; handed: object }
+  > = {}
+  return <Options extends Record<string, unknown>>(options: Options) => {
+    let swapped: Record<string, unknown> | undefined
+    for (const key in options) {
+      const value = options[key] as Record<string | symbol, unknown>
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        Array.isArray(value) ||
+        !value[$PROXY]
+      ) {
+        continue
+      }
+      const fields = Object.entries(value).flat()
+      const last = seen[key]
+      if (!last || last.from !== value) {
+        seen[key] = { from: value, fields, handed: value }
+        continue
+      }
+      if (!sameValue(last.fields, fields)) {
+        last.fields = fields
+        last.handed = { ...value }
+      }
+      if (last.handed !== value) {
+        ;(swapped ??= { ...options })[key] = last.handed
+      }
+    }
+    return (swapped ?? options) as Options
+  }
+}
+
 // Records with the same values, so a memo that builds a new but equal one
 // keeps its readers from running again.
 function sameRecord(a: Record<string, unknown>, b: Record<string, unknown>) {
@@ -320,10 +341,7 @@ function claim(entry: Tracked, props: () => unknown) {
 
 // Subscribes a part once for as long as any scope renders it. Parts hang off
 // an owner made in the component body so lazy scopes never shift hydration ids.
-function createTracker(
-  instance: ReturnType<Primitive>,
-  owner: () => Owner | null
-) {
+function createTracker(instance: ReturnType<Primitive>, owner: Owner | null) {
   const entries = new Map<Part, Tracked>()
   return (name: string, props: () => unknown) => {
     const part = untrack(() => instance.part(name, props()))
@@ -373,7 +391,7 @@ function lazyCounter(name: string) {
 
 function createTracked(
   instance: ReturnType<Primitive>,
-  owner: () => Owner | null,
+  owner: Owner | null,
   part: Part,
   name: string,
   props: () => unknown
@@ -468,7 +486,7 @@ function createTracked(
   let disposeScope: (() => void) | undefined
   const scopeOwner = () => {
     if (!disposeScope) {
-      disposeScope = runWithOwner(owner(), () =>
+      disposeScope = runWithOwner(owner, () =>
         createRoot((dispose) => {
           scope = getOwner()
           return dispose
@@ -852,30 +870,30 @@ function usePrimitive<P extends Primitive>(
   // Made without tracking, the options and what the primitive's first state
   // calls, like an `itemToLabel` that reads a signal: the effect below keeps
   // the options fresh.
+  const storeObjects = createStoreObjects()
   let initial: ReturnType<typeof snapshot> | undefined = untrack(() =>
-    snapshot({ ...options(), id })
+    storeObjects(snapshot({ ...options(), id }))
   )
   const instance = untrack(() => primitive(initial)) as ReturnType<P>
   // Leaving the page settles a pending controller `open()` and detaches the controller.
   onCleanup(() => instance.destroy())
   // The options, made again only when a prop changes to another value.
-  const current = createMemo(() => snapshot({ ...options(), id }), {
-    equals: sameRecord,
-    name: "options",
-  })
+  const current = createMemo(
+    () => storeObjects(snapshot({ ...options(), id })),
+    {
+      equals: sameRecord,
+      name: "options",
+    }
+  )
   // The instance's state reads what the props deliver, like a controlled
   // `open`, from here: a read sees it in the same flush as the app's own
   // signals, before the effect below hands it over.
   const delivered = instance.follow(() => untrack(current))
-  const rootOwner = getOwner()
-  let lazyOwner: Owner | null | undefined =
-    isServer || isHydrating() ? createRoot(() => getOwner()) : undefined
-  const getLazyOwner = () => {
-    if (lazyOwner === undefined) {
-      lazyOwner = runWithOwner(rootOwner, () => createRoot(() => getOwner()))!
-    }
-    return lazyOwner
-  }
+  // Made here, not when first needed: Solid reports a computation made later
+  // on an ancestor of the code running. The marks get a root of their own,
+  // since the state memos under `partsOwner` can be the first to read them.
+  const partsOwner = createRoot(() => getOwner())
+  const marksOwner = createRoot(() => getOwner())
   // Tracks delivered keys finely via a projection, but waits until a part
   // reads a delivered key so uncontrolled components track only key changes.
   const syncedKeys = createMemo(
@@ -893,24 +911,44 @@ function usePrimitive<P extends Primitive>(
     },
     { name: "synced keys" }
   )
-  let marks: Record<string, number> | undefined
+  let marks: ((name: string) => void) | undefined
   const getMarks = () => {
     if (marks) {
       return marks
     }
     const created = untrack(() =>
-      runWithOwner(getLazyOwner(), () => {
+      runWithOwner(marksOwner, () => {
+        const keys = new Map<string, ReturnType<typeof createSignal<number>>>()
         let before: ReturnType<typeof current> | undefined
-        return createProjection<Record<string, number>>((draft) => {
-          const next = current()
-          // Nothing has read a name before the first run.
-          if (before) {
-            touched(delivered(undefined, before), delivered(), (name) => {
-              draft[name] = (draft[name] ?? 0) + 1
-            })
+        const sync = createMemo(
+          () => {
+            const next = current()
+            // Nothing has read a name before the first run.
+            if (before) {
+              touched(delivered(undefined, before), delivered(), (name) => {
+                const entry = keys.get(name)
+                if (entry) {
+                  entry[1]((count) => count + 1)
+                }
+              })
+            }
+            before = next
+          },
+          { name: "delivery marks" }
+        )
+        return (name: string) => {
+          sync()
+          let entry = keys.get(name)
+          if (!entry) {
+            entry = untrack(() =>
+              runWithOwner(marksOwner, () =>
+                createSignal(0, { ownedWrite: true })
+              )
+            )!
+            keys.set(name, entry)
           }
-          before = next
-        }, {})
+          entry[0]()
+        }
       })
     )!
     marks = created
@@ -927,9 +965,9 @@ function usePrimitive<P extends Primitive>(
         syncedKeys()
         return
       }
-      const active = getMarks()
+      const readMark = getMarks()
       for (const name of names) {
-        void active[name]
+        readMark(name)
       }
     },
     slots: primitive.slots as
@@ -949,7 +987,7 @@ function usePrimitive<P extends Primitive>(
     },
     { name: "options" }
   )
-  const track = createTracker(instance, getLazyOwner)
+  const track = createTracker(instance, partsOwner)
   trackers.set(instance, track)
 
   const handle: PrimitiveHandle<P> = {
@@ -991,7 +1029,9 @@ function rootScope<Root extends (props: never) => JSX.Element>(root: Root) {
   const render = root as unknown as (props: unknown) => JSX.Element
   const label = `<${root.name || "Root"}>`
   const scoped = (props: unknown) =>
-    createMemo(() => untrack(() => render(props), label), { name: root.name })
+    createMemo(() => untrack(() => provided(render(props)), label), {
+      name: root.name,
+    })
   Object.defineProperty(scoped, "name", { value: root.name })
   return scoped as unknown as Root
 }
@@ -1169,13 +1209,11 @@ function renderElement(
   state: unknown
 ) {
   const make = (render: unknown) => {
-    // Lazy on the server for the same reason as a part's attributes: the
-    // render function reads them.
+    // Run right away on the server too, like the default tag, so the part
+    // claims what it claims, like a toolbar's tab stop, in document order.
     if (typeof render === "function") {
       const props = slotProps(user, own, attrs, state, true)
-      return createMemo(() => render(props, state), {
-        lazy: isServer,
-      }) as unknown as JSX.Element
+      return createMemo(() => render(props, state)) as unknown as JSX.Element
     }
     if (
       isServer ||
@@ -1240,10 +1278,18 @@ function renderStatic<State extends object>(
  * whose parts claim something, like a roving tab stop.
  */
 function provided(element: JSX.Element) {
-  if (isServer && typeof element === "function") {
-    ;(element as () => unknown)()
+  if (!isServer || typeof element !== "function") {
+    return element
   }
-  return element
+  // A pending read keeps the element, so the server reads it once it's ready.
+  try {
+    return (element as () => unknown)() as JSX.Element
+  } catch (error) {
+    if (error instanceof NotReadyError) {
+      return element
+    }
+    throw error
+  }
 }
 
 // Each primitive's parts share one context: the handle, and getters of the
@@ -1295,6 +1341,10 @@ function providersOf(primitive: Primitive) {
     providers.set(primitive, slots)
   }
   return slots
+}
+
+function sharesProps(primitive: Primitive, slot: string) {
+  providersOf(primitive).add(slot)
 }
 
 // Each primitive's slots with a `"key"` prop, a list item's value, whose
@@ -1800,21 +1850,21 @@ function createParts<
   return parts as unknown as Parts<P, Tags>
 }
 
-// Whether a part among the children said it's there, like a data select's
+// How many parts among the children said they're there, like a data select's
 // own content. Plain, so the render that wrote it reads it, on the server too,
 // where writing a signal is deprecated. The signal carries later changes.
 function createChildFlag() {
-  let present = false
+  let present = 0
   const [version, setVersion] = createSignal(0, { ownedWrite: true })
   return [
     () => {
       if (!isServer) {
         version()
       }
-      return present
+      return present > 0
     },
     (next: boolean) => {
-      present = next
+      present += next ? 1 : -1
       if (!isServer) {
         setVersion((count) => count + 1)
       }
@@ -1865,6 +1915,7 @@ export {
   renderAs,
   renderStatic,
   rootScope,
+  sharesProps,
   toSolidProps,
   useAround,
   useHandle,

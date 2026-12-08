@@ -1,5 +1,9 @@
 // Combobox's parts and the attributes they carry.
 import { dev } from "#dev"
+import { announcePending, isPromise } from "../../foundation/kernel/action"
+import { elements } from "../../foundation/kernel/elements"
+import { isRTL } from "../../foundation/platform/env"
+import { placeOf } from "../../foundation/platform/platform"
 import type {
   ComboboxArrowState,
   ComboboxChipProps,
@@ -45,11 +49,14 @@ import {
   valueInputPart,
   warnIfUnnamed,
 } from "../../foundation/lists/listbox-parts"
+import { afterBind } from "../../foundation/kernel/after-bind"
 import { flagWhileBound, later } from "../../foundation/kernel/bound-keys"
 import { takeTypedText } from "../../foundation/forms/form"
+import { closeToFields } from "../../foundation/forms/field-root"
 import { bindFieldName } from "../../foundation/lists/field-name"
 import {
   inputState,
+  leaveField,
   listContentPart,
   listId,
   listPart,
@@ -128,6 +135,7 @@ const unreadByItems = {
   listed: [],
   labeled: [],
   inlineInput: [],
+  inputBesideTrigger: [],
   multiple: [],
   maxSelected: [],
   disabled: [],
@@ -200,6 +208,16 @@ function overflowState(state: ComboboxState, api: ComboboxApi) {
   return next
 }
 
+const listContent = /* @__PURE__ */ listContentPart<
+  ComboboxState,
+  ComboboxApi
+>()
+
+const both = (one: () => void, other: () => void) => () => {
+  one()
+  other()
+}
+
 const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
   root: slot(rootPart<ComboboxState, ComboboxApi>({ focusOnSelfClick: false })),
 
@@ -255,28 +273,7 @@ const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
       // Browsers differ on whether an `input` follows the end of a composition.
       compositionend: (event, { api }) => api.internal.onCompositionEnd(event),
       keydown: (event, { api }) => api.internal.onInputKeyDown(event),
-      focusout(event, { api, store }) {
-        const next = event.relatedTarget as Node | null
-        if (!store.get().open) {
-          return
-        }
-        // A sheet stays open when the keyboard goes away, with what was typed.
-        if (!next && store.get().presentation === "sheet") {
-          return
-        }
-        if (
-          next &&
-          (api.internal.ownsElement(next) ||
-            api.internal.popup.element()?.contains(next))
-        ) {
-          return
-        }
-        // Focus leaving the page, like to another window, is the layer's to decide.
-        if (!next && !document.hasFocus()) {
-          return
-        }
-        api.internal.hide({ reason: "focus-out", event })
-      },
+      focusout: leaveField,
     },
     press({ api, el, store }, event) {
       if (store.get().open || (el && labelClicked.has(el))) {
@@ -286,17 +283,10 @@ const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
     },
     bind(el, { api, id, store }) {
       bindPageLocale(el, (pageLocale) => store.set({ pageLocale }))
-      bindFieldName(el, store, id)
+      const offFieldName = bindFieldName(el, store, id)
       // A value whose label or icon only its item knows: render the list
       // hidden so the item says it, once the parts that render now have.
-      const { items, itemToLabel } = api.internal.options()
-      if (!items && !itemToLabel) {
-        queueMicrotask(
-          () =>
-            api.internal.selection.needsItems(api.internal.hasValueIcon()) &&
-            api.internal.prepare()
-        )
-      }
+      queueMicrotask(() => api.internal.needsList() && api.internal.prepare())
       // The DOM property, since an input's value attribute stops applying once someone types.
       const input = el as HTMLInputElement
       // Only a query that changed. Text on its way into the store, or to the owner of a
@@ -336,12 +326,27 @@ const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
         if (inline) {
           draft.inlineInput = true
         }
+        if (!bound) {
+          return
+        }
+        // A web component's input a sheet moved into the header before it bound
+        // left its place behind, which says where it was authored.
+        const authored = placeOf(el)?.parentElement ?? el
+        if (!authored.closest('[data-slot="combobox-content"]')) {
+          draft.inputBesideTrigger = true
+        } else if (!authored.closest('[data-slot="combobox-header"]')) {
+          draft.inputBesideTrigger = false
+        }
       })
       const offInline = () => {
         bound = false
         later(store, (draft) => {
           if (inline) {
             draft.inlineInput = false
+          }
+          // A framework moving the input into a sheet's header binds it again there.
+          if (!api.internal.inputElement()) {
+            draft.inputBesideTrigger = false
           }
         })
       }
@@ -369,45 +374,26 @@ const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
         offInline()
         offSheet()
         offLabel()
+        offFieldName()
       }
     },
   }),
 
-  // A button that opens and closes the list. Out of the tab order beside an
-  // input, since the input already does it, and in it when the input is in the popup.
-  trigger: slot<{}, ComboboxTriggerState>({
-    state: inputState,
-    attrs: (state, { id }) => ({
-      type: "button",
-      tabindex: state.inlineInput ? "-1" : undefined,
-      "aria-expanded": String(state.open),
-      "aria-controls": state.mounted ? listId(state, id) : undefined,
-      disabled: isDisabled(state) ? "" : undefined,
-      ...openAttrs(state.open),
-      ...formAttrs(state),
-    }),
-    on: {
-      ...pressKeepsFocus,
-      keydown: (event, { api }) => api.internal.onTriggerKeyDown(event),
-    },
-    // An input inside the popup binds only when it opens, so the trigger reads the page's language too.
-    bind(el, { store }) {
-      bindPageLocale(el, (pageLocale) => store.set({ pageLocale }))
-    },
-    press({ api, store }, event) {
-      api.internal.inputElement()?.focus({ preventScroll: true })
-      if (store.get().open) {
-        return api.internal.hide({ reason: "trigger-press", event })
-      }
-      // Enter and Space press it too, as a click with no pointer behind it.
-      const by = openerOf(event)
-      api.internal.show({ event, by, reason: "trigger-press" })
-    },
-  }),
-
+  // A field around the combobox doesn't reach into its popup: an input there searches the list.
   content: slot<ComboboxContentProps, ComboboxContentState>({
-    ...listContentPart<ComboboxState, ComboboxApi>(),
+    ...listContent,
     state: contentState,
+    connect: (el) => both(listContent.connect(el), closeToFields(el)),
+    bind: (el, part) =>
+      both(
+        listContent.bind(el, part),
+        closeToFields(
+          el,
+          (control) =>
+            part.store.get().inputBesideTrigger &&
+            !!control.closest('[data-slot="combobox-header"]')
+        )
+      ),
   }),
 
   // The full-screen element a list presented as a sheet sits in, and the
@@ -472,57 +458,11 @@ const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
   }),
 
   // The item's text, with what the input's text matched in `<mark>`.
-  "item-text": slot<ListItemTextProps, ComboboxItemTextState>(
-    itemTextPart<ComboboxState, ComboboxApi>()
-  ),
-
-  "item-indicator": slot<IndicatorProps, ComboboxItemIndicatorState>(
-    itemIndicatorPart<ComboboxState, ComboboxApi>()
-  ),
-
   group: slot(optionGroupPart<ComboboxState, ComboboxApi>()),
 
   "group-label": slot(groupLabelPart<ComboboxState, ComboboxApi>()),
 
   separator: slot(optionSeparatorPart<ComboboxState, ComboboxApi>()),
-
-  empty: slot(emptyPart<ComboboxState, ComboboxApi>()),
-
-  status: slot(statusPart<ComboboxState, ComboboxApi>()),
-
-  clear: slot<ComboboxClearProps, ComboboxClearState>({
-    props: { keepMounted: "boolean" },
-    present: (state, { props }) =>
-      !!props.keepMounted ||
-      ((listOf(state.value).length > 0 || state.query !== "") &&
-        !isLocked(state)),
-    state: (state) => ({ disabled: isLocked(state) }),
-    attrs: (state) => ({
-      type: "button",
-      disabled: isDisabled(state) ? "" : undefined,
-      "data-disabled": isLocked(state) ? "" : undefined,
-    }),
-    on: pressKeepsFocus,
-    press({ api }) {
-      api.clear({ reason: "clear-press" })
-      api.internal.inputElement()?.focus({ preventScroll: true })
-    },
-  }),
-
-  // The selected value, for rendering chips or a summary. Renders no element of its own.
-  value: slot<ComboboxValueProps, ComboboxValueState>({
-    props: { maxLabels: "number", getMoreLabel: "value" },
-    state: (state, { api, props }) => {
-      const labels = api.internal.selection.labels()
-      return {
-        value: state.value,
-        labels,
-        label: formatLabels(labels, props, localeOf(state)),
-      }
-    },
-  }),
-
-  arrow: slot<{}, ComboboxArrowState>(arrowPart<ComboboxState, ComboboxApi>()),
 
   "form-input": slot(hiddenInputPart<ComboboxState, ComboboxApi>("form-input")),
 
@@ -531,6 +471,156 @@ const comboboxSlots = (slot: SlotFactory<ComboboxState, ComboboxApi>) => ({
 
 const comboboxSlot: SlotFactory<ComboboxState, ComboboxApi> = (definition) =>
   definition
+
+const comboboxTrigger = /* @__PURE__ */ (() => ({
+  slots: {
+    // A button that opens and closes the list. Out of the tab order beside an
+    // input, since the input already does it, and in it when the input is in the popup.
+    trigger: comboboxSlot<{}, ComboboxTriggerState>({
+      state: inputState,
+      attrs: (state, { id }) => ({
+        type: "button",
+        tabindex: state.inlineInput ? "-1" : undefined,
+        "aria-expanded": String(state.open),
+        "aria-controls": state.mounted ? listId(state, id) : undefined,
+        disabled: isDisabled(state) ? "" : undefined,
+        ...openAttrs(state.open),
+        ...formAttrs(state),
+      }),
+      on: {
+        ...pressKeepsFocus,
+        keydown(event, { api, store }) {
+          if (
+            store.get().open ||
+            (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+          ) {
+            return
+          }
+          event.preventDefault()
+          api.internal.highlightOnOpen(
+            event.key === "ArrowUp" ? "last" : "first"
+          )
+          api.internal.show({ event, by: "keyboard" })
+        },
+      },
+      // An input inside the popup binds only when it opens, so the trigger reads the page's language too.
+      bind(el, { store }) {
+        bindPageLocale(el, (pageLocale) => store.set({ pageLocale }))
+        // A field around the combobox takes the trigger as its control unless the
+        // input sits beside it, which the input says a microtask after binding.
+        let bound = true
+        let settled = false
+        let release: (() => void) | undefined = closeToFields(el)
+        const sync = () => {
+          if (!bound) {
+            return
+          }
+          if (store.get().inputBesideTrigger) {
+            release ??= closeToFields(el)
+          } else if (settled) {
+            release?.()
+            release = undefined
+          }
+        }
+        afterBind(() => {
+          settled = true
+          sync()
+        })
+        const off = store.subscribe(sync)
+        return () => {
+          bound = false
+          off()
+          release?.()
+        }
+      },
+      press({ api, store }, event) {
+        api.internal.inputElement()?.focus({ preventScroll: true })
+        if (store.get().open) {
+          return api.internal.hide({ reason: "trigger-press", event })
+        }
+        // Enter and Space press it too, as a click with no pointer behind it.
+        const by = openerOf(event)
+        api.internal.show({ event, by, reason: "trigger-press" })
+      },
+    }),
+  },
+}))()
+
+const comboboxItemText = /* @__PURE__ */ (() => ({
+  slots: {
+    "item-text": comboboxSlot<ListItemTextProps, ComboboxItemTextState>(
+      itemTextPart<ComboboxState, ComboboxApi>()
+    ),
+  },
+}))()
+
+const comboboxItemIndicator = /* @__PURE__ */ (() => ({
+  slots: {
+    "item-indicator": comboboxSlot<IndicatorProps, ComboboxItemIndicatorState>(
+      itemIndicatorPart<ComboboxState, ComboboxApi>()
+    ),
+  },
+}))()
+
+const comboboxEmpty = /* @__PURE__ */ (() => ({
+  slots: {
+    empty: comboboxSlot(emptyPart<ComboboxState, ComboboxApi>()),
+  },
+}))()
+
+const comboboxStatus = /* @__PURE__ */ (() => ({
+  slots: {
+    status: comboboxSlot(statusPart<ComboboxState, ComboboxApi>()),
+  },
+}))()
+
+const comboboxClear = /* @__PURE__ */ (() => ({
+  slots: {
+    clear: comboboxSlot<ComboboxClearProps, ComboboxClearState>({
+      props: { keepMounted: "boolean" },
+      present: (state, { props }) =>
+        !!props.keepMounted ||
+        ((listOf(state.value).length > 0 || state.query !== "") &&
+          !isLocked(state)),
+      state: (state) => ({ disabled: isLocked(state) }),
+      attrs: (state) => ({
+        type: "button",
+        disabled: isDisabled(state) ? "" : undefined,
+        "data-disabled": isLocked(state) ? "" : undefined,
+      }),
+      on: pressKeepsFocus,
+      press({ api }) {
+        api.clear({ reason: "clear-press" })
+        api.internal.inputElement()?.focus({ preventScroll: true })
+      },
+    }),
+  },
+}))()
+
+const comboboxValue = /* @__PURE__ */ (() => ({
+  slots: {
+    // The selected value, for rendering chips or a summary. Renders no element of its own.
+    value: comboboxSlot<ComboboxValueProps, ComboboxValueState>({
+      props: { maxLabels: "number", getMoreLabel: "value" },
+      state: (state, { api, props }) => {
+        const labels = api.internal.selection.labels()
+        return {
+          value: state.value,
+          labels,
+          label: formatLabels(labels, props, localeOf(state)),
+        }
+      },
+    }),
+  },
+}))()
+
+const comboboxArrow = /* @__PURE__ */ (() => ({
+  slots: {
+    arrow: comboboxSlot<{}, ComboboxArrowState>(
+      arrowPart<ComboboxState, ComboboxApi>()
+    ),
+  },
+}))()
 
 /** An option that selects every item that matches, in its group or in the whole list, with `multiple`. */
 const comboboxSelectAll = /* @__PURE__ */ selectAllFeature<
@@ -616,6 +706,74 @@ const comboboxCreate = /* @__PURE__ */ (() => ({
       },
     }),
   },
+  extend(api: ComboboxApi) {
+    const {
+      context,
+      store,
+      options,
+      listbox,
+      hooks,
+      hide,
+      setQuery,
+      itemLabelled,
+      session,
+    } = api.internal
+    announcePending(context, () => store.get().pending)
+    const createProps = () =>
+      elements<CreateProps>(context, "create")[0]?.props ??
+      context.props<CreateProps>("create") ??
+      {}
+    const createShown = (
+      state: ComboboxState,
+      props: CreateProps = createProps()
+    ) => {
+      const query = state.query.trim()
+      if (isDisabled(state) || state.readOnly) {
+        return false
+      }
+      if (query.length < Math.max(1, props.minLength ?? 1)) {
+        return false
+      }
+      if (!state.multiple && !state.dirty) {
+        return false
+      }
+      return !itemLabelled(query, listbox.dataItems() ?? listbox.entries())
+    }
+    hooks.createShown = createShown
+    hooks.create = (event?: Event) => {
+      const state = store.get()
+      if (state.pending) {
+        return
+      }
+      const props = createProps()
+      if (!createShown(state, props)) {
+        return
+      }
+      const started = session()
+      const result = props.onCreate?.(state.query.trim())
+      const done = () => {
+        if (!store.get().multiple) {
+          if (started === session()) {
+            hide({ reason: "item-press", event })
+          }
+        } else if (!options().keepQuery && store.get().query === state.query) {
+          setQuery("", { reason: "item-press", event })
+        }
+      }
+      if (!isPromise(result)) {
+        store.set({ error: undefined })
+        return done()
+      }
+      store.set({ pending: true, error: undefined })
+      result.then(
+        () => {
+          store.set({ pending: false })
+          done()
+        },
+        (error) => store.set({ pending: false, error })
+      )
+    }
+  },
 }))()
 
 /**
@@ -634,27 +792,37 @@ const comboboxChips = /* @__PURE__ */ (() => ({
         "aria-labelledby": state.labeled ? `${id}-label` : undefined,
         ...formAttrs(state),
       }),
-      // A Field's label names the input by writing to it, so the chips take
-      // that name too, unless the combobox's label or the author names them.
+      // The chips take the input's name, from a Field's label or the input's
+      // own `aria-label`, unless the combobox's label or the author names them.
       bind(el, { api, store }) {
-        let wrote: string | undefined
+        let wrote: { name: string; value: string } | undefined
+        const ours = (name: string) =>
+          wrote?.name === name ? wrote.value : undefined
         const write = () => {
-          const own = el.getAttribute("aria-labelledby") ?? undefined
-          if (store.get().labeled || own !== wrote) {
+          const reference = el.getAttribute("aria-labelledby") ?? undefined
+          if (store.get().labeled || reference !== ours("aria-labelledby")) {
             return
           }
-          const name = el.hasAttribute("aria-label")
-            ? undefined
-            : (api.internal.inputElement()?.getAttribute("aria-labelledby") ??
-              undefined)
-          if (name === wrote) {
+          const input = api.internal.inputElement()
+          const fromField = input?.getAttribute("aria-labelledby")
+          const fromAuthor = input?.getAttribute("aria-label")
+          const next =
+            (el.getAttribute("aria-label") ?? undefined) !== ours("aria-label")
+              ? undefined
+              : fromField
+                ? { name: "aria-labelledby", value: fromField }
+                : fromAuthor
+                  ? { name: "aria-label", value: fromAuthor }
+                  : undefined
+          if (next?.name === wrote?.name && next?.value === wrote?.value) {
             return
           }
-          wrote = name
-          if (name) {
-            el.setAttribute("aria-labelledby", name)
-          } else {
-            el.removeAttribute("aria-labelledby")
+          if (wrote && el.getAttribute(wrote.name) === wrote.value) {
+            el.removeAttribute(wrote.name)
+          }
+          wrote = next
+          if (next) {
+            el.setAttribute(next.name, next.value)
           }
         }
         write()
@@ -704,8 +872,37 @@ const comboboxChips = /* @__PURE__ */ (() => ({
         "data-value": api.internal.keyOf(props.value),
       }),
       on: {
-        keydown: (event, { api, el, props }) =>
-          api.internal.onChipKeyDown(event, el!, props.value),
+        keydown(event, { api, el, props }) {
+          const list = api.internal.visibleChips()
+          const index = list.indexOf(el!)
+          const input = api.internal.inputElement()
+          switch (event.key) {
+            case "ArrowLeft":
+            case "ArrowRight": {
+              event.preventDefault()
+              const previous = (event.key === "ArrowLeft") !== isRTL(el!)
+              const next = list[index + (previous ? -1 : 1)]
+              if (next) {
+                next.focus()
+              } else if (!previous) {
+                input?.focus()
+              }
+              return
+            }
+            case "Backspace":
+            case "Delete": {
+              event.preventDefault()
+              const neighbour = list[index - 1] ?? list[index + 1]
+              api.internal.remove(props.value, event)
+              ;(neighbour ?? input)?.focus()
+              return
+            }
+            case "Escape":
+              event.preventDefault()
+              input?.focus()
+              return
+          }
+        },
       },
     }),
 
@@ -775,9 +972,17 @@ const comboboxChips = /* @__PURE__ */ (() => ({
 }))()
 
 export {
+  comboboxArrow,
   comboboxChips,
+  comboboxClear,
   comboboxCreate,
+  comboboxEmpty,
   comboboxItemIcons,
+  comboboxItemIndicator,
+  comboboxItemText,
   comboboxSelectAll,
   comboboxSlots,
+  comboboxStatus,
+  comboboxTrigger,
+  comboboxValue,
 }

@@ -47,6 +47,7 @@ function sliderOptions() {
       : sliderFixture.price.defaultValue,
     minSteps: number("min-steps"),
     largeStep: number("large-step"),
+    thumbAlignment: params.has("edge") ? ("edge" as const) : undefined,
     format: params.has("currency")
       ? { style: "currency" as const, currency: "EUR" }
       : undefined,
@@ -56,6 +57,7 @@ function sliderOptions() {
     locale: params.get("locale") ?? undefined,
     cancel: params.get("cancel"),
     controlled: params.has("controlled"),
+    thumbLabel: params.get("thumb-label") ?? undefined,
   }
 }
 

@@ -7,13 +7,11 @@
 // space on both sides of every host, without which Firefox can't place the
 // caret between two tokens or after a final one; and a trailing <br> when the
 // text ends in a new line or a token. Offsets skip the zero-width spaces.
+import { visuallyHiddenStyle } from "../../foundation/platform/style"
 import type { TextRange, Token } from "../../foundation/text/text-editor"
 import { isToken, type TokenInputValue } from "./token-input-model"
 
 const ANCHOR = "\u200b"
-// Hidden from sight, never from assistive technology.
-const visuallyHidden =
-  "position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap"
 const HOST = "data-token-id"
 // A server host's place among the value's tokens, so one deleted before the
 // page's script runs takes only its own token with it.
@@ -96,7 +94,7 @@ function createTokenView(
       host.setAttribute("data-slot", "token-input-host")
       const content = doc.createElement("span")
       const label = doc.createElement("span")
-      label.style.cssText = visuallyHidden
+      label.style.cssText = visuallyHiddenStyle
       label.setAttribute("data-slot", "token-input-token-label")
       host.append(content, label)
       entry = { host, content, label, labelText: doc.createTextNode(""), token }
@@ -316,7 +314,13 @@ function createTokenView(
         const data = (child as Text).data
         const length = realLength(data)
         if (remaining <= length) {
-          let index = data.startsWith(ANCHOR) && data.length > 1 ? 1 : 0
+          // A lone anchor right after a host too: a composition started
+          // before it lands in the host's hidden label in Chromium.
+          let index =
+            data.startsWith(ANCHOR) &&
+            (data.length > 1 || isHost(child.previousSibling))
+              ? 1
+              : 0
           for (let counted = 0; counted < remaining; index++) {
             if (data[index] !== ANCHOR) {
               counted++
@@ -418,7 +422,7 @@ function createTokenView(
   // under React's StrictMode, left its own hosts.
   function typedBeforeBind(value: TokenInputValue) {
     const server = doc.createElement("template")
-    server.innerHTML = renderStaticHtml(value, describe)
+    server.innerHTML = renderStaticHtml(value)
     if (
       !el.firstChild ||
       el.querySelector(`[${HOST}]`) ||
@@ -458,12 +462,10 @@ type TokenView = ReturnType<typeof createTokenView>
 
 /**
  * The same DOM as a string, for a server render that hydrates without the
- * editor jumping. Hosts get their label; the core re-renders on mount.
+ * editor jumping. Hosts leave out their hidden label, whose `style` a strict
+ * `style-src` refuses; the core re-renders them with it on mount.
  */
-function renderStaticHtml(
-  value: TokenInputValue,
-  describe: (token: Token) => string
-) {
+function renderStaticHtml(value: TokenInputValue) {
   const escape = (text: string) =>
     text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`)
   let tokens = 0
@@ -476,7 +478,7 @@ function renderStaticHtml(
         return escape(item)
       }
       // No token ids: the client gives its own, and replaces these hosts once it binds.
-      return `<span contenteditable="false" spellcheck="false" data-slot="token-input-host" ${SERVER_INDEX}="${tokens++}" data-token-type="${escape(item.type)}"><span>${escape(item.label)}</span><span data-slot="token-input-token-label" style="${visuallyHidden}"> ${escape(describe(item))}</span></span>`
+      return `<span contenteditable="false" spellcheck="false" data-slot="token-input-host" ${SERVER_INDEX}="${tokens++}" data-token-type="${escape(item.type)}"><span>${escape(item.label)}</span></span>`
     })
     .join("")
 }

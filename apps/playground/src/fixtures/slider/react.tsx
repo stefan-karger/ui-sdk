@@ -38,6 +38,7 @@ function Fixture() {
     orientation: options.orientation,
     disabled: options.disabled,
     largeStep: options.largeStep,
+    thumbAlignment: options.thumbAlignment,
     locale: options.locale,
   }
 
@@ -73,7 +74,10 @@ function Fixture() {
             <SliderControl className="slider-control">
               <SliderTrack className="slider-track">
                 <SliderIndicator className="slider-indicator" />
-                <SliderThumb className="slider-thumb" />
+                <SliderThumb
+                  className="slider-thumb"
+                  aria-label={options.thumbLabel}
+                />
               </SliderTrack>
             </SliderControl>
           </Slider>

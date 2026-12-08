@@ -1,5 +1,6 @@
 import {
   tooltip as tooltipPrimitive,
+  type TooltipArrowState,
   type TooltipContentProps,
   type TooltipContentState,
   type TooltipOptions,
@@ -8,6 +9,7 @@ import {
   type TooltipTriggerProps,
   type TooltipTriggerState,
 } from "@ui-sdk/core/tooltip"
+import { tooltipArrow, tooltipShortcut } from "@ui-sdk/core/renderer"
 import type { JSX } from "@solidjs/web"
 import {
   createContext,
@@ -19,15 +21,15 @@ import {
 } from "solid-js"
 import {
   noContainer,
-  providesContainer,
+  rootContainer,
   renderPopup,
   resolvePopupContainer,
   useControllerEntry,
   useControllerTarget,
+  withTarget,
   type PopupContainer,
 } from "./popup"
 import {
-  createParts,
   mayHaveProp,
   providePrimitive,
   renderStatic,
@@ -39,8 +41,6 @@ import {
 } from "./use-primitive"
 
 type TooltipContextValue = PrimitiveHandle<typeof tooltipPrimitive>
-
-const parts = createParts(tooltipPrimitive, { arrow: "div" })
 
 // The tooltip, for the parts that may find it through a controller or render in a popup.
 const TooltipContext = createContext<TooltipContextValue | null>(null)
@@ -75,19 +75,11 @@ const Tooltip = /* @__PURE__ */ rootScope(function Tooltip(
 ) {
   const options = omit(props, "children", "container")
   const tooltip = usePrimitive(tooltipPrimitive, () => options)
-  if (mayHaveProp(props, "controller")) {
-    useControllerEntry(() => props.controller, tooltip)
-  }
-  const hasContainer = providesContainer(props, ContainerContext)
+  useControllerEntry(() => props.controller, tooltip)
+  const container = rootContainer(props, ContainerContext)
   return providePrimitive(tooltip, () => (
     <TooltipContext value={tooltip}>
-      {hasContainer ? (
-        <ContainerContext value={() => props.container}>
-          {props.children}
-        </ContainerContext>
-      ) : (
-        props.children
-      )}
+      <ContainerContext value={container}>{props.children}</ContainerContext>
     </TooltipContext>
   ))
 })
@@ -106,38 +98,27 @@ function TooltipTrigger(props: TriggerPartProps) {
   const nearest = useContext(TooltipContext)
   const rest = omit(props, "payload", "controller")
   const triggerProps = (id: string) => () => ({ id, payload: props.payload })
-  if (nearest && !mayHaveProp(props, "controller")) {
-    return usePart(
-      nearest,
-      "trigger",
-      triggerProps(createUniqueId()),
-      rest,
-      "button"
-    )
-  }
+  // Both branches render the same tree, so a wrapper's props, static on the
+  // server and not on the client, can't shift hydration keys.
+  const direct = nearest && !mayHaveProp(props, "controller")
   const tooltip = useControllerTarget(() => props.controller, nearest)
+  const part = (tooltip: TooltipContextValue) =>
+    usePart(tooltip, "trigger", triggerProps(createUniqueId()), rest, "button")
   return (
     <TriggerContext value={{ tooltip }}>
-      <Show
-        when={tooltip()}
-        keyed
-        // Until the tooltip it names mounts, a trigger outside the tooltip is a plain button.
-        fallback={renderStatic(
-          "button",
-          () => ({ attrs: {}, state: { open: false } }),
-          merge(rest, { type: "button" })
-        )}
-      >
-        {(tooltip) =>
-          usePart(
+      {direct
+        ? part(nearest)
+        : withTarget(
             tooltip,
-            "trigger",
-            triggerProps(createUniqueId()),
-            rest,
-            "button"
-          )
-        }
-      </Show>
+            part,
+            // Until the tooltip it names mounts, a trigger outside the tooltip is a plain button.
+            () =>
+              renderStatic(
+                "button",
+                () => ({ attrs: {}, state: { open: false } }),
+                merge(rest, { type: "button" })
+              )
+          )}
     </TriggerContext>
   )
 }
@@ -181,7 +162,11 @@ function TooltipContent<Payload = unknown>(
  * An arrow on the tooltip's edge that points at its trigger.
  * @stable
  */
-const TooltipArrow = parts.Arrow
+function TooltipArrow(props: PartProps<"div", TooltipArrowState>) {
+  const tooltip = useTooltip()
+  tooltip.instance.use(tooltipArrow)
+  return usePart(tooltip, "arrow", undefined, props, "div")
+}
 
 /**
  * Shows the tooltip's shortcut, like `⌘S`, formatted for the platform.
@@ -205,7 +190,10 @@ function TooltipShortcut(
   })
   return (
     <Show when={tooltip()} keyed>
-      {(tooltip) => usePart(tooltip, "shortcut", shortcut, rest, "span")}
+      {(tooltip) => {
+        tooltip.instance.use(tooltipShortcut)
+        return usePart(tooltip, "shortcut", shortcut, rest, "span")
+      }}
     </Show>
   )
 }

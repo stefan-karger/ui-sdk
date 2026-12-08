@@ -44,6 +44,7 @@ import { mountAngular, state } from "../../angular-mount"
             [orientation]="options.orientation"
             [disabled]="options.disabled"
             [largeStep]="options.largeStep"
+            [thumbAlignment]="options.thumbAlignment"
             [locale]="options.locale"
             [name]="f.volume.name"
             [format]="options.volumeFormat"
@@ -57,7 +58,11 @@ import { mountAngular, state } from "../../angular-mount"
             <div uiSliderControl class="slider-control">
               <div uiSliderTrack class="slider-track">
                 <div uiSliderIndicator class="slider-indicator"></div>
-                <div uiSliderThumb class="slider-thumb"></div>
+                <div
+                  uiSliderThumb
+                  class="slider-thumb"
+                  [aria-label]="options.thumbLabel"
+                ></div>
               </div>
             </div>
           </div>
@@ -71,6 +76,7 @@ import { mountAngular, state } from "../../angular-mount"
             [orientation]="options.orientation"
             [disabled]="options.disabled"
             [largeStep]="options.largeStep"
+            [thumbAlignment]="options.thumbAlignment"
             [locale]="options.locale"
             [name]="f.price.name"
             [defaultValue]="options.price"

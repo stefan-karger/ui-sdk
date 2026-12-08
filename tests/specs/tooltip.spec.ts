@@ -5,6 +5,8 @@ import {
   lastAction,
   opacityOf,
   pageNow,
+  recordShownOutOfTopLayer,
+  shownOutOfTopLayer,
   slowTransitions,
   test,
 } from "../fixtures"
@@ -226,6 +228,28 @@ test.describe("several tooltips", () => {
   })
 })
 
+test.describe("nested triggers", () => {
+  test("the outer tooltip shows again when the pointer leaves the inner trigger for the outer one", async ({
+    page,
+    open,
+  }) => {
+    await open("tooltip", { nested: "" })
+    const row = (await page.locator(".row").boundingBox())!
+    const onRow = () =>
+      page.mouse.move(row.x + 4, row.y + row.height / 2, { steps: 4 })
+    const rowTip = page.getByText("Paid on March 3")
+    const archiveTip = page.getByText("Archive this invoice")
+    await onRow()
+    await expect(rowTip).toBeVisible()
+    await hover(page, "Archive")
+    await expect(archiveTip).toBeVisible()
+    await expect(rowTip).toBeHidden()
+    await onRow()
+    await expect(archiveTip).toBeHidden()
+    await expect(rowTip).toBeVisible()
+  })
+})
+
 test.describe("positioning", () => {
   test("the tooltip opens above the trigger", async ({ page }) => {
     await hover(page, "Save")
@@ -395,6 +419,22 @@ test.describe("hidden while closed", () => {
     await page.clock.runFor(200)
     await expect(saveTip(page)).toBeHidden()
   })
+
+  test("a class that sets display doesn't show the content again as its exit animation ends", async ({
+    page,
+  }) => {
+    await page.addStyleTag({
+      content:
+        "@keyframes fade-out { to { opacity: 0 } } .tooltip { display: inline-flex } .tooltip[data-ending-style] { animation: fade-out 300ms }",
+    })
+    await recordShownOutOfTopLayer(page)
+    await hover(page, "Save")
+    await expect(saveTip(page)).toBeVisible()
+    await moveAway(page)
+    await expect(page.locator("[data-ending-style]")).toHaveCount(1)
+    await expect(saveTip(page)).toBeHidden()
+    expect(await shownOutOfTopLayer(page)).toEqual([])
+  })
 })
 
 test.describe("options and dismissal", () => {
@@ -447,6 +487,20 @@ test.describe("options and dismissal", () => {
     await page.getByRole("button", { name: "Before" }).focus()
     await tab()
     await page.clock.runFor(300)
+    await expect(saveTip(page)).toBeHidden()
+  })
+
+  test("a tooltip disabled while open closes once the pointer leaves", async ({
+    page,
+    framework,
+  }) => {
+    test.skip(framework !== "web", "Sets the option through its attribute.")
+    await hover(page, "Save")
+    await expect(saveTip(page)).toBeVisible()
+    await page.locator("ui-tooltip#save").evaluate((el) => {
+      el.setAttribute("disabled", "")
+    })
+    await moveAway(page)
     await expect(saveTip(page)).toBeHidden()
   })
 

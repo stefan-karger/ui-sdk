@@ -4,19 +4,8 @@ import {
   type ToggleApi,
   type ToggleGroupApi,
 } from "@ui-sdk/core/toggle"
-import type { ToolbarApi } from "@ui-sdk/core/toolbar"
 import { createParts, instanceOf, wrappedButton } from "./define-element"
-
-// The toolbar a toggle or a toggle group sits in, read when needed, since it
-// may upgrade later, and whether a toolbar group around it is disabled.
-const toolbarOf = (el: HTMLElement) => () =>
-  instanceOf<ToolbarApi>(
-    el.parentElement?.closest("ui-toolbar")
-  )?.api.internal.scopeIn(
-    !!el.parentElement?.closest(
-      'ui-toolbar-group[disabled]:not([disabled="false"])'
-    )
-  )
+import { toolbarOf } from "./toolbar-context"
 
 // <ui-toggle> wraps your own <button>. Inside <ui-toggle-group>, the group
 // decides whether it's pressed. Markup:
@@ -28,8 +17,9 @@ function defineToggleElements() {
       tag: "ui-toggle",
       target: wrappedButton,
       display: "contents",
-      // Its group and toolbar are the ones around it, never properties.
-      kinds: { group: null, toolbar: null },
+      // Its group, the group's value and its toolbar come from the ones around
+      // it, never properties.
+      kinds: { group: null, groupValue: null, toolbar: null },
       options: (el) => ({
         // Read when needed, since the group may upgrade after the toggle.
         group: () =>

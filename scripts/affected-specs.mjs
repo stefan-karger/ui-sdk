@@ -562,12 +562,18 @@ function shardCount(runs) {
   let seconds = 0
   for (const args of runs) {
     // Every Chromium project lists about 3 MB, past the default 1 MB buffer.
-    const list = spawnSync("npx", ["playwright", "test", "--list", ...args], {
-      cwd: path.join(root, "tests"),
-      encoding: "utf8",
-      env: { ...process.env, CI: "1" },
-      maxBuffer: 64 * 1024 * 1024,
-    })
+    // The `list` reporter, since CI's blob report is named after every project,
+    // past the file name limit once a run spans them all.
+    const list = spawnSync(
+      "npx",
+      ["playwright", "test", "--list", "--reporter", "list", ...args],
+      {
+        cwd: path.join(root, "tests"),
+        encoding: "utf8",
+        env: { ...process.env, CI: "1" },
+        maxBuffer: 64 * 1024 * 1024,
+      }
+    )
     if (list.status !== 0) {
       console.error(list.error ?? "", list.stdout, list.stderr)
       process.exit(1)
@@ -667,7 +673,7 @@ if (flags.dry || flags.shards || runs.length === 0) {
 const port = process.env.PLAYGROUND_PORT ?? (await freePort())
 const server = flags.dev ? undefined : await servePlayground(port)
 let failed = false
-for (const args of runs) {
+for (const [index, args] of runs.entries()) {
   // Three quarters of the cores: on 4, going from 2 workers to 3 took the same
   // 260 specs from 124 to 93 seconds. CI keeps the config's 2.
   const count = flags.workers ?? (process.env.CI ? undefined : "75%")
@@ -683,6 +689,11 @@ for (const args of runs) {
         ...process.env,
         PLAYGROUND_PORT: port,
         ...(server && { PLAYGROUND_SERVED: "1" }),
+        // The blob report is named after every project otherwise, which
+        // grows past the file name limit once a run spans every framework.
+        ...(flags.shard && {
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: `report-affected-${flags.shard.replace("/", "-of-")}-${index + 1}.zip`,
+        }),
       },
     }
   )
